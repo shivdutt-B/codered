@@ -1,0 +1,154 @@
+{
+  "name": "threatlens",
+  "displayName": "ThreatLens",
+  "description": "Real-Time Security Threat Detection Extension for Visual Studio Code",
+  "version": "1.0.0",
+  "publisher": "threatlens",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "categories": [
+    "Linters",
+    "Other"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "threatlens.scanFile",
+        "title": "ThreatLens: Scan Current File for Threats"
+      },
+      {
+        "command": "threatlens.scanWorkspace",
+        "title": "ThreatLens: Scan Entire Workspace"
+      },
+      {
+        "command": "threatlens.openDashboard",
+        "title": "ThreatLens: Open Security Dashboard"
+      },
+      {
+        "command": "threatlens.scanDependencies",
+        "title": "ThreatLens: Scan Dependencies for Vulnerabilities"
+      }
+    ],
+    "configuration": {
+      "title": "ThreatLens",
+      "properties": {
+        "threatlens.enableRealTimeScan": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable real-time scanning of files as they are edited"
+        },
+        "threatlens.secretDetection.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable scanning for hardcoded secrets and credentials"
+        },
+        "threatlens.vulnerabilityDetection.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable scanning for code vulnerabilities (e.g., XSS, SQLi)"
+        },
+        "threatlens.dependencyScanning.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Enable scanning for vulnerable dependencies"
+        },
+        "threatlens.severityThreshold": {
+          "type": "string",
+          "enum": [
+            "Critical",
+            "High",
+            "Medium",
+            "Low",
+            "Info"
+          ],
+          "default": "Info",
+          "description": "Minimum severity level to report"
+        },
+        "threatlens.debounceDelay": {
+          "type": "number",
+          "default": 500,
+          "description": "Delay in milliseconds before scanning after typing"
+        },
+        "threatlens.entropyThreshold": {
+          "type": "number",
+          "default": 4.5,
+          "description": "Threshold for entropy-based secret detection"
+        },
+        "threatlens.ollamaModel": {
+          "type": "string",
+          "default": "gemma4:e2b",
+          "description": "The local Ollama model to use for AI Deep Scans"
+        },
+        "threatlens.aiScanConcurrency": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 8,
+          "description": "Maximum number of AI deep-scan files processed concurrently"
+        }
+      }
+    },
+    "menus": {
+      "editor/context": [
+        {
+          "command": "threatlens.scanFile",
+          "group": "threatlens"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "threatlens.scanFile",
+          "group": "threatlens"
+        }
+      ]
+    },
+    "keybindings": [
+      {
+        "command": "threatlens.scanFile",
+        "key": "ctrl+shift+t",
+        "mac": "cmd+shift+t"
+      }
+    ]
+  },
+  "scripts": {
+    "vscode:prepublish": "npm run package",
+    "compile": "webpack",
+    "watch": "webpack --watch",
+    "package": "webpack --mode production --devtool hidden-source-map",
+    "lint": "eslint src --ext ts",
+    "test": "node ./dist/test/runTest.js"
+  },
+  "devDependencies": {
+    "@types/mocha": "^10.0.6",
+    "@types/node": "^18.x",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@types/semver": "^7.5.6",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/eslint-plugin": "^6.20.0",
+    "@typescript-eslint/parser": "^6.20.0",
+    "@vscode/test-electron": "^2.3.9",
+    "css-loader": "^7.1.5",
+    "eslint": "^8.56.0",
+    "glob": "^10.3.10",
+    "mocha": "^10.2.0",
+    "semver": "^7.5.4",
+    "style-loader": "^4.0.0",
+    "ts-loader": "^9.5.1",
+    "typescript": "^5.3.3",
+    "webpack": "^5.90.1",
+    "webpack-cli": "^5.1.4"
+  },
+  "dependencies": {
+    "node-fetch": "^2.7.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "semver": "^7.5.4"
+  },
+  "icon": "icon.png"
+}

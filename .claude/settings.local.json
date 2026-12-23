@@ -1,0 +1,8 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(findstr /i \"package\")",
+      "Bash(dir C:UsersatharOneDriveDesktopFreelancingthreat-lens *)"
+    ]
+  }
+}

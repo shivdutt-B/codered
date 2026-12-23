@@ -1,0 +1,17 @@
+.vscode-test/**
+*.vsix
+src/**
+.gitignore
+.vscodeignore
+tsconfig.json
+webpack.config.js
+test_runner.js
+test_cli.js
+test_vulnerable_app.js
+test_vulnerable_app.py
+out/**
+*.pdf
+*.doc
+*.ps1
+*.py
+*.tex
