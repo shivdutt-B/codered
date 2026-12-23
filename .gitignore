@@ -3,4 +3,18 @@ dist/
 out/
 *.vsix
 .vscode-test/
-unwanted
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Local machine settings
+.claude/settings.local.json
