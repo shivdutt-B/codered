@@ -26,7 +26,7 @@ export class DependencyScanner {
   async scanWorkspace(): Promise<DependencyVulnerability[]> {
     return vscode.window.withProgress({
       location: vscode.ProgressLocation.Notification,
-      title: "ThreatLens: Scanning workspace dependencies",
+      title: "Codered: Scanning workspace dependencies",
       cancellable: true
     }, async (progress, token) => {
       const allVulnerabilities: DependencyVulnerability[] = [];

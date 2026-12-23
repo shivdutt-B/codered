@@ -167,7 +167,7 @@ export default function App() {
   return (
     <div className="dashboard">
       <div className="header">
-        <h1>ThreatLens</h1>
+        <h1>Codered</h1>
         <div className="tabs">
           <button className={`tab-btn ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>Dashboard</button>
           <button className={`tab-btn ai-tab ${activeTab === 'aiInsights' ? 'active' : ''}`} onClick={() => setActiveTab('aiInsights')}>AI Insights</button>
@@ -270,7 +270,7 @@ export default function App() {
           </table></div>
         </div>}
 
-        {activeTab === 'customRules' && <div className="card"><h3>Custom Workspace Rules</h3><p className="muted-text">Rules defined here are saved to .threatlens.json.</p><button className="primary" onClick={() => vscodeApi.postMessage({ command: 'showInfo', text: 'Custom rule editor coming soon.' })}>Add Rule</button></div>}
+        {activeTab === 'customRules' && <div className="card"><h3>Custom Workspace Rules</h3><p className="muted-text">Rules defined here are saved to .codered.json.</p><button className="primary" onClick={() => vscodeApi.postMessage({ command: 'showInfo', text: 'Custom rule editor coming soon.' })}>Add Rule</button></div>}
       </div>
 
       {selectedFinding && <>

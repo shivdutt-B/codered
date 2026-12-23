@@ -14,12 +14,12 @@ import { CODE_FILE_EXCLUDE_GLOB, CODE_FILE_GLOB, isIgnoredWorkspacePath } from '
 let diagnosticCollection: vscode.DiagnosticCollection;
 
 export function activate(context: vscode.ExtensionContext) {
-    diagnosticCollection = vscode.languages.createDiagnosticCollection('threatlens');
+    diagnosticCollection = vscode.languages.createDiagnosticCollection('codered');
     context.subscriptions.push(diagnosticCollection);
 
     const statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-    statusBarItem.text = "$(shield) ThreatLens";
-    statusBarItem.command = 'threatlens.openDashboard';
+    statusBarItem.text = "$(shield) Codered";
+    statusBarItem.command = 'codered.openDashboard';
     statusBarItem.show();
     context.subscriptions.push(statusBarItem);
 
@@ -45,10 +45,10 @@ export function activate(context: vscode.ExtensionContext) {
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.applyAIFix', async (uri: vscode.Uri, finding: ThreatFinding) => {
+        vscode.commands.registerCommand('codered.applyAIFix', async (uri: vscode.Uri, finding: ThreatFinding) => {
             await vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification,
-                title: "ThreatLens AI Agent fixing code...",
+                title: "Codered AI Agent fixing code...",
                 cancellable: false
             }, async () => {
                 try {
@@ -75,7 +75,7 @@ export function activate(context: vscode.ExtensionContext) {
 
                     DashboardPanel.currentPanel?.removeFinding(finding.id, uri.fsPath);
                     
-                    vscode.window.showInformationMessage("ThreatLens AI Fix Applied!");
+                    vscode.window.showInformationMessage("Codered AI Fix Applied!");
                 } catch (e) {
                     vscode.window.showErrorMessage(`AI Fix Failed: ${e}`);
                 }
@@ -107,7 +107,7 @@ export function activate(context: vscode.ExtensionContext) {
     };
 
     const triggerScan = async (document: vscode.TextDocument) => {
-        if (!vscode.workspace.getConfiguration('threatlens').get<boolean>('enableRealTimeScan', true)) {
+        if (!vscode.workspace.getConfiguration('codered').get<boolean>('enableRealTimeScan', true)) {
             return;
         }
 
@@ -135,7 +135,7 @@ export function activate(context: vscode.ExtensionContext) {
 
     context.subscriptions.push(
         vscode.workspace.onDidChangeTextDocument(event => {
-            const delay = vscode.workspace.getConfiguration('threatlens').get<number>('debounceDelay', 500);
+            const delay = vscode.workspace.getConfiguration('codered').get<number>('debounceDelay', 500);
             if (timeout) {
                 clearTimeout(timeout);
             }
@@ -150,23 +150,23 @@ export function activate(context: vscode.ExtensionContext) {
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.scanFile', async () => {
+        vscode.commands.registerCommand('codered.scanFile', async () => {
             const editor = vscode.window.activeTextEditor;
             if (editor) {
                 const diagnostics = await orchestrator.scanDocument(editor.document);
                 diagnosticCollection.set(editor.document.uri, diagnostics);
-                vscode.window.showInformationMessage(`ThreatLens: Scanned ${editor.document.fileName}. Found ${diagnostics.length} issue(s).`);
+                vscode.window.showInformationMessage(`Codered: Scanned ${editor.document.fileName}. Found ${diagnostics.length} issue(s).`);
             } else {
-                vscode.window.showWarningMessage('ThreatLens: No active document to scan.');
+                vscode.window.showWarningMessage('Codered: No active document to scan.');
             }
         })
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.scanWorkspace', async () => {
+        vscode.commands.registerCommand('codered.scanWorkspace', async () => {
             vscode.window.withProgress({
                 location: vscode.ProgressLocation.Notification,
-                title: "ThreatLens: Scanning workspace files...",
+                title: "Codered: Scanning workspace files...",
                 cancellable: true
             }, async (progress, token) => {
                 if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
@@ -208,13 +208,13 @@ export function activate(context: vscode.ExtensionContext) {
                     );
                 }
 
-                vscode.window.showInformationMessage(`ThreatLens: Workspace scan complete. Scanned ${files.length} file(s), found ${totalIssues} issue(s).`);
+                vscode.window.showInformationMessage(`Codered: Workspace scan complete. Scanned ${files.length} file(s), found ${totalIssues} issue(s).`);
             });
         })
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.openDashboard', () => {
+        vscode.commands.registerCommand('codered.openDashboard', () => {
             const panel = DashboardPanel.createOrShow(context.extensionUri);
             if (panel.getFindings().length > 0) {
                 return;
@@ -222,21 +222,21 @@ export function activate(context: vscode.ExtensionContext) {
             if (allProjectFindings.length > 0) {
                 panel.updateFindings(allProjectFindings, allProjectFindings.length > 0 ? -1 : 1); 
             } else {
-                vscode.commands.executeCommand('threatlens.scanWorkspace');
+                vscode.commands.executeCommand('codered.scanWorkspace');
             }
         })
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.scanDependencies', async () => {
+        vscode.commands.registerCommand('codered.scanDependencies', async () => {
             const results = await dependencyScanner.scanWorkspace();
-            vscode.window.showInformationMessage(`ThreatLens: Found ${results.length} dependency vulnerability/vulnerabilities.`);
+            vscode.window.showInformationMessage(`Codered: Found ${results.length} dependency vulnerability/vulnerabilities.`);
         })
     );
 
     context.subscriptions.push(
-        vscode.commands.registerCommand('threatlens.showFixInfo', (info: string) => {
-            vscode.window.showInformationMessage(`ThreatLens Security Guidance: ${info}`);
+        vscode.commands.registerCommand('codered.showFixInfo', (info: string) => {
+            vscode.window.showInformationMessage(`Codered Security Guidance: ${info}`);
         })
     );
 

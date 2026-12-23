@@ -1,6 +1,6 @@
-# ThreatLens Sample Project
+# Codered Sample Project
 
-Deliberately vulnerable files for testing the ThreatLens extension. All secrets
+Deliberately vulnerable files for testing the Codered extension. All secrets
 and URLs are synthetic.
 
 ## What each file triggers
@@ -15,8 +15,8 @@ and URLs are synthetic.
 
 ## How to use
 
-1. Open this folder as the workspace in the ThreatLens Extension Development Host.
-2. Run `ThreatLens: Scan Entire Workspace` from the command palette.
-3. Open a file and run `ThreatLens: Scan Current File for Threats` (Cmd+Shift+T).
-4. Run `ThreatLens: Scan Dependencies for Vulnerabilities`.
+1. Open this folder as the workspace in the Codered Extension Development Host.
+2. Run `Codered: Scan Entire Workspace` from the command palette.
+3. Open a file and run `Codered: Scan Current File for Threats` (Cmd+Shift+T).
+4. Run `Codered: Scan Dependencies for Vulnerabilities`.
 5. Open the dashboard for AI deep scan (needs Ollama running with a local model).

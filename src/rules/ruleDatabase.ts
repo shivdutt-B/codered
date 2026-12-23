@@ -15,7 +15,7 @@ export class RuleDatabase {
   public async loadCustomWorkspaceRules(workspaceUri: string): Promise<void> {
     try {
       const vscode = require('vscode');
-      const uri = vscode.Uri.joinPath(vscode.Uri.parse(workspaceUri), '.threatlens.json');
+      const uri = vscode.Uri.joinPath(vscode.Uri.parse(workspaceUri), '.codered.json');
       const data = await vscode.workspace.fs.readFile(uri);
       const jsonStr = Buffer.from(data).toString('utf8');
       const customRules = JSON.parse(jsonStr);

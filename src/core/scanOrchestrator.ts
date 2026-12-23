@@ -50,7 +50,7 @@ export class ScanOrchestrator {
             this.statusBarItem.text = `$(shield) ${count} Threat(s)`;
             this.statusBarItem.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
         } else {
-            this.statusBarItem.text = `$(check) ThreatLens: Clean`;
+            this.statusBarItem.text = `$(check) Codered: Clean`;
             this.statusBarItem.backgroundColor = undefined;
         }
         this.statusBarItem.show();
@@ -78,7 +78,7 @@ export class ScanOrchestrator {
         }
 
         const diagnostic = new vscode.Diagnostic(range, finding.message, severity);
-        diagnostic.source = 'ThreatLens';
+        diagnostic.source = 'Codered';
         diagnostic.code = finding.cweId || finding.rule;
         
         return diagnostic;

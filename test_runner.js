@@ -6,7 +6,7 @@ const { SecretDetectionEngine } = require('./out/engines/secretDetection');
 const { VulnerabilityEngine } = require('./out/engines/vulnerabilityDetection');
 
 console.log("=========================================================================");
-console.log("               THREATLENS STATIC ANALYSIS ENGINE BENCHMARK               ");
+console.log("               CODERED STATIC ANALYSIS ENGINE BENCHMARK               ");
 console.log("=========================================================================");
 
 const ruleDb = new RuleDatabase();

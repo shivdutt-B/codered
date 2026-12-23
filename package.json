@@ -1,9 +1,9 @@
 {
-  "name": "threatlens",
-  "displayName": "ThreatLens",
+  "name": "codered",
+  "displayName": "Codered",
   "description": "Real-Time Security Threat Detection Extension for Visual Studio Code",
   "version": "1.0.0",
-  "publisher": "threatlens",
+  "publisher": "codered",
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -18,46 +18,46 @@
   "contributes": {
     "commands": [
       {
-        "command": "threatlens.scanFile",
-        "title": "ThreatLens: Scan Current File for Threats"
+        "command": "codered.scanFile",
+        "title": "Codered: Scan Current File for Threats"
       },
       {
-        "command": "threatlens.scanWorkspace",
-        "title": "ThreatLens: Scan Entire Workspace"
+        "command": "codered.scanWorkspace",
+        "title": "Codered: Scan Entire Workspace"
       },
       {
-        "command": "threatlens.openDashboard",
-        "title": "ThreatLens: Open Security Dashboard"
+        "command": "codered.openDashboard",
+        "title": "Codered: Open Security Dashboard"
       },
       {
-        "command": "threatlens.scanDependencies",
-        "title": "ThreatLens: Scan Dependencies for Vulnerabilities"
+        "command": "codered.scanDependencies",
+        "title": "Codered: Scan Dependencies for Vulnerabilities"
       }
     ],
     "configuration": {
-      "title": "ThreatLens",
+      "title": "Codered",
       "properties": {
-        "threatlens.enableRealTimeScan": {
+        "codered.enableRealTimeScan": {
           "type": "boolean",
           "default": true,
           "description": "Enable real-time scanning of files as they are edited"
         },
-        "threatlens.secretDetection.enabled": {
+        "codered.secretDetection.enabled": {
           "type": "boolean",
           "default": true,
           "description": "Enable scanning for hardcoded secrets and credentials"
         },
-        "threatlens.vulnerabilityDetection.enabled": {
+        "codered.vulnerabilityDetection.enabled": {
           "type": "boolean",
           "default": true,
           "description": "Enable scanning for code vulnerabilities (e.g., XSS, SQLi)"
         },
-        "threatlens.dependencyScanning.enabled": {
+        "codered.dependencyScanning.enabled": {
           "type": "boolean",
           "default": true,
           "description": "Enable scanning for vulnerable dependencies"
         },
-        "threatlens.severityThreshold": {
+        "codered.severityThreshold": {
           "type": "string",
           "enum": [
             "Critical",
@@ -69,22 +69,22 @@
           "default": "Info",
           "description": "Minimum severity level to report"
         },
-        "threatlens.debounceDelay": {
+        "codered.debounceDelay": {
           "type": "number",
           "default": 500,
           "description": "Delay in milliseconds before scanning after typing"
         },
-        "threatlens.entropyThreshold": {
+        "codered.entropyThreshold": {
           "type": "number",
           "default": 4.5,
           "description": "Threshold for entropy-based secret detection"
         },
-        "threatlens.ollamaModel": {
+        "codered.ollamaModel": {
           "type": "string",
           "default": "gemma4:e2b",
           "description": "The local Ollama model to use for AI Deep Scans"
         },
-        "threatlens.aiScanConcurrency": {
+        "codered.aiScanConcurrency": {
           "type": "number",
           "default": 3,
           "minimum": 1,
@@ -96,20 +96,20 @@
     "menus": {
       "editor/context": [
         {
-          "command": "threatlens.scanFile",
-          "group": "threatlens"
+          "command": "codered.scanFile",
+          "group": "codered"
         }
       ],
       "explorer/context": [
         {
-          "command": "threatlens.scanFile",
-          "group": "threatlens"
+          "command": "codered.scanFile",
+          "group": "codered"
         }
       ]
     },
     "keybindings": [
       {
-        "command": "threatlens.scanFile",
+        "command": "codered.scanFile",
         "key": "ctrl+shift+t",
         "mac": "cmd+shift+t"
       }

@@ -1,4 +1,4 @@
-# ThreatLens
+# Codered
 
 Real-Time Security Threat Detection Extension for Visual Studio Code
 
@@ -15,4 +15,4 @@ Run `npm install` and then `npm run compile` to build the extension. Press `F5` 
 
 ## Usage
 
-Use the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and type `ThreatLens` to see available commands.
+Use the command palette (`Ctrl+Shift+P` / `Cmd+Shift+P`) and type `Codered` to see available commands.

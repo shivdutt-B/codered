@@ -23,8 +23,8 @@ export class RemediationEngine implements vscode.CodeActionProvider, vscode.Code
         for (const finding of findings) {
             const range = new vscode.Range(finding.line, 0, finding.line, 0);
             const cmd: vscode.Command = {
-                title: '✨ Fix with ThreatLens AI',
-                command: 'threatlens.applyAIFix',
+                title: '✨ Fix with Codered AI',
+                command: 'codered.applyAIFix',
                 arguments: [document.uri, finding]
             };
             lenses.push(new vscode.CodeLens(range, cmd));
@@ -43,13 +43,13 @@ export class RemediationEngine implements vscode.CodeActionProvider, vscode.Code
         const findings = this.findingsMap.get(uriStr) || [];
 
         for (const diagnostic of context.diagnostics) {
-            if (diagnostic.source !== 'ThreatLens') continue;
+            if (diagnostic.source !== 'Codered') continue;
 
             const matchingFinding = findings.find(f => f.line === diagnostic.range.start.line);
 
             if (matchingFinding && matchingFinding.fix) {
                 const action = new vscode.CodeAction(
-                    `ThreatLens Fix: ${matchingFinding.fix.title}`,
+                    `Codered Fix: ${matchingFinding.fix.title}`,
                     vscode.CodeActionKind.QuickFix
                 );
                 action.diagnostics = [diagnostic];
@@ -61,7 +61,7 @@ export class RemediationEngine implements vscode.CodeActionProvider, vscode.Code
                     action.edit = edit;
                 } else if (matchingFinding.fix.description) {
                     action.command = {
-                        command: 'threatlens.showFixInfo',
+                        command: 'codered.showFixInfo',
                         title: 'Show Fix Guidance',
                         arguments: [matchingFinding.fix.description]
                     };
@@ -77,7 +77,7 @@ export class RemediationEngine implements vscode.CodeActionProvider, vscode.Code
                 );
                 aiAction.diagnostics = [diagnostic];
                 aiAction.command = {
-                    command: 'threatlens.applyAIFix',
+                    command: 'codered.applyAIFix',
                     title: 'Generate AI Fix with Ollama',
                     arguments: [document.uri, matchingFinding]
                 };

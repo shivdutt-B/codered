@@ -141,7 +141,7 @@ ${fileContent}
   }
 
   private static async requestOllama(prompt: string, timeout: number, jsonFormat: OllamaJsonFormat): Promise<string> {
-    const model = vscode.workspace.getConfiguration('threatlens').get<string>('ollamaModel', 'gemma4:e2b');
+    const model = vscode.workspace.getConfiguration('codered').get<string>('ollamaModel', 'gemma4:e2b');
     const requestData = JSON.stringify({ model, prompt, stream: false, format: jsonFormat });
 
     return new Promise((resolve, reject) => {

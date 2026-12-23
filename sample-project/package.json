@@ -1,7 +1,7 @@
 {
-  "name": "threatlens-sample",
+  "name": "codered-sample",
   "version": "1.0.0",
-  "description": "Deliberately vulnerable sample app for testing ThreatLens",
+  "description": "Deliberately vulnerable sample app for testing Codered",
   "main": "src/app.js",
   "dependencies": {
     "lodash": "4.17.15",
