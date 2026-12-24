@@ -1,4 +1,5 @@
 import * as http from 'http';
+import * as https from 'https';
 import * as vscode from 'vscode';
 import { removeEchoedOriginalLine } from '../utils/aiFix';
 
@@ -8,27 +9,11 @@ export interface AIFixAnalysis {
   originalLine: string;
 }
 
-type OllamaJsonFormat = 'json' | Record<string, unknown>;
-
 export class AIEngine {
   private static readonly OLLAMA_URL = 'http://localhost:11434/api/generate';
-  private static readonly DEEP_SCAN_SCHEMA: Record<string, unknown> = {
-    type: 'array',
-    items: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        rule: { type: 'string' },
-        message: { type: 'string' },
-        severity: { type: 'string', enum: ['Critical', 'High', 'Medium', 'Low'] },
-        line: { type: 'integer' },
-        startCol: { type: 'integer' },
-        endCol: { type: 'integer' },
-        match: { type: 'string' }
-      },
-      required: ['rule', 'message', 'severity', 'line', 'startCol', 'endCol', 'match']
-    }
-  };
+  private static readonly DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
+  private static readonly DEEPSEEK_MODEL = 'deepseek-chat';
+
 
   public static async analyzeVulnerability(
     ruleName: string,
@@ -78,10 +63,10 @@ ${fileContent}
 ${sourceLine}
 </affected-line>`;
 
-    const response = await this.requestOllama(prompt, 120000, 'json');
+    const response = await this.requestLLM(prompt, 120000);
     const parsed = this.parseJsonObject(response);
     if (typeof parsed.explanation !== 'string' || typeof parsed.replacement !== 'string') {
-      throw new Error('Ollama returned an incomplete fix. Expected explanation and replacement fields.');
+      throw new Error('The AI model returned an incomplete fix. Expected explanation and replacement fields.');
     }
 
     return {
@@ -123,10 +108,10 @@ Line numbers are 0-indexed. Only report findings supported by the source. Do not
 ${fileContent}
 </file>`;
 
-    const response = await this.requestOllama(prompt, 180000, AIEngine.DEEP_SCAN_SCHEMA);
+    const response = await this.requestLLM(prompt, 180000);
     const parsed = this.parseJsonValue(response);
     if (!Array.isArray(parsed)) {
-      throw new Error('Ollama returned an invalid deep-scan result; expected a JSON array.');
+      throw new Error('The AI model returned an invalid deep-scan result; expected a JSON array.');
     }
 
     return parsed.filter(item => item && typeof item === 'object').map(item => ({
@@ -140,9 +125,77 @@ ${fileContent}
     }));
   }
 
-  private static async requestOllama(prompt: string, timeout: number, jsonFormat: OllamaJsonFormat): Promise<string> {
-    const model = vscode.workspace.getConfiguration('codered').get<string>('ollamaModel', 'gemma4:e2b');
-    const requestData = JSON.stringify({ model, prompt, stream: false, format: jsonFormat });
+  private static async requestLLM(prompt: string, timeout: number): Promise<string> {
+    const config = vscode.workspace.getConfiguration('codered');
+    const provider = config.get<string>('aiProvider', 'deepseek');
+    if (provider === 'ollama') {
+      return this.requestOllama(prompt, timeout, config.get<string>('ollamaModel', 'gemma4:e2b'));
+    }
+
+    const apiKey = config.get<string>('apiKey', '');
+    if (!apiKey) {
+      throw new Error('No API key set. Add codered.apiKey in VS Code settings.');
+    }
+
+    const requestData = JSON.stringify({
+      model: this.DEEPSEEK_MODEL,
+      messages: [{ role: 'user', content: prompt }],
+      stream: false
+    });
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const fail = (error: string) => {
+        if (!settled) {
+          settled = true;
+          reject(new Error(error));
+        }
+      };
+
+      const req = https.request(this.DEEPSEEK_URL, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Length': Buffer.byteLength(requestData)
+        },
+        timeout
+      }, res => {
+        let data = '';
+        res.setEncoding('utf8');
+        res.on('data', chunk => data += chunk);
+        res.on('end', () => {
+          if (res.statusCode !== 200) {
+            fail(`DeepSeek API error: ${res.statusCode} ${res.statusMessage || ''}`.trim());
+            return;
+          }
+          try {
+            const payload = JSON.parse(data);
+            const content = payload.choices?.[0]?.message?.content;
+            if (typeof content !== 'string') {
+              fail('DeepSeek returned no response text.');
+              return;
+            }
+            settled = true;
+            resolve(content);
+          } catch {
+            fail('Could not parse the response from DeepSeek.');
+          }
+        });
+      });
+
+      req.on('error', error => fail(`Could not connect to DeepSeek API. ${error.message}`));
+      req.on('timeout', () => {
+        req.destroy();
+        fail('DeepSeek API timed out. The model may be busy.');
+      });
+      req.write(requestData);
+      req.end();
+    });
+  }
+
+  private static requestOllama(prompt: string, timeout: number, model: string): Promise<string> {
+    const requestData = JSON.stringify({ model, prompt, stream: false, format: 'json' });
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -204,14 +257,14 @@ ${fileContent}
       if (first >= 0 && last > first) {
         return JSON.parse(cleaned.slice(first, last + 1));
       }
-      throw new Error('Ollama did not return valid JSON.');
+      throw new Error('The AI model did not return valid JSON.');
     }
   }
 
   private static parseJsonObject(response: string): Record<string, any> {
     const value = this.parseJsonValue(response);
     if (!value || Array.isArray(value) || typeof value !== 'object') {
-      throw new Error('Ollama returned JSON in the wrong shape.');
+      throw new Error('The AI model returned JSON in the wrong shape.');
     }
     return value;
   }

@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import './styles.css';
 import CustomFileSelector from './components/CustomFileSelector';
-import type { FileProcessingItem, WorkspaceFile } from '../core/types';
+import type { DependencyVulnerability, FileProcessingItem, WorkspaceFile } from '../core/types';
 
 declare const acquireVsCodeApi: any;
 const vscodeApi = acquireVsCodeApi();
@@ -23,6 +23,7 @@ interface ThreatFinding {
 
 interface DashboardData {
   findings: ThreatFinding[];
+  dependencies: DependencyVulnerability[];
   totalThreats: number;
   bySeverity: Record<string, number>;
   byCategory: Record<string, number>;
@@ -50,12 +51,12 @@ interface DeepScanProgress {
 }
 
 const emptyData: DashboardData = {
-  findings: [], totalThreats: 0, bySeverity: {}, byCategory: {}, scanTimestamp: '', filesScanned: 0
+  findings: [], dependencies: [], totalThreats: 0, bySeverity: {}, byCategory: {}, scanTimestamp: '', filesScanned: 0
 };
 
 export default function App() {
   const [data, setData] = useState<DashboardData>(emptyData);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'fileProcessing' | 'aiInsights' | 'customRules'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'fileProcessing' | 'aiInsights' | 'dependencies' | 'customRules'>('dashboard');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const [selectedFinding, setSelectedFinding] = useState<ThreatFinding | null>(null);
@@ -172,6 +173,7 @@ export default function App() {
           <button className={`tab-btn ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>Dashboard</button>
           <button className={`tab-btn ai-tab ${activeTab === 'aiInsights' ? 'active' : ''}`} onClick={() => setActiveTab('aiInsights')}>AI Insights</button>
           <button className={`tab-btn ${activeTab === 'fileProcessing' ? 'active' : ''}`} onClick={() => setActiveTab('fileProcessing')}>File Processing</button>
+          <button className={`tab-btn ${activeTab === 'dependencies' ? 'active' : ''}`} onClick={() => setActiveTab('dependencies')}>Dependencies{data.dependencies.length > 0 && <span className="tab-count">{data.dependencies.length}</span>}</button>
           <button className={`tab-btn ${activeTab === 'customRules' ? 'active' : ''}`} onClick={() => setActiveTab('customRules')}>Settings</button>
         </div>
         <div className="controls">
@@ -270,6 +272,24 @@ export default function App() {
           </table></div>
         </div>}
 
+        {activeTab === 'dependencies' && <div className="card">
+          <div className="section-heading"><div><h3>Vulnerable Dependencies</h3><p className="muted-text">Results from the last dependency scan (OSV.dev). Run "Codered: Scan Dependencies for Vulnerabilities" to refresh.</p></div><button onClick={() => vscodeApi.postMessage({ command: 'showInfo', text: 'Use the command palette: Codered: Scan Dependencies for Vulnerabilities' })}>Rescan</button></div>
+          <div className="table-container"><table>
+            <thead><tr><th>Package</th><th>Version</th><th>Severity</th><th>CVE</th><th>Fixed In</th><th>Description</th></tr></thead>
+            <tbody>
+              {data.dependencies.map(d => <tr key={`${d.id}-${d.packageName || d.dependencyName}-${d.cveId || d.cve}`}>
+                <td><strong>{d.packageName || d.dependencyName}</strong></td>
+                <td>{d.currentVersion}</td>
+                <td><span className={`badge ${(d.severity || 'info').toLowerCase()}`}>{d.severity}</span></td>
+                <td>{d.cveId || d.cve || d.id}</td>
+                <td>{d.fixedVersion || '—'}</td>
+                <td className="subtle-text">{d.description}</td>
+              </tr>)}
+              {data.dependencies.length === 0 && <tr><td colSpan={6} className="empty-cell">No dependency scan results yet. Run "Codered: Scan Dependencies for Vulnerabilities" from the command palette.</td></tr>}
+            </tbody>
+          </table></div>
+        </div>}
+
         {activeTab === 'customRules' && <div className="card"><h3>Custom Workspace Rules</h3><p className="muted-text">Rules defined here are saved to .codered.json.</p><button className="primary" onClick={() => vscodeApi.postMessage({ command: 'showInfo', text: 'Custom rule editor coming soon.' })}>Add Rule</button></div>}
       </div>
 
@@ -280,7 +300,7 @@ export default function App() {
           <div className="fix-panel-content">
             <div className="fix-section"><h4>Description</h4><p>{selectedFinding.message}</p><a href="#" className="file-link" onClick={e => { e.preventDefault(); openFile(selectedFinding.file || '', selectedFinding.line); }}>Open File: {selectedFinding.file?.split(/[\\/]/).pop()}:{selectedFinding.line + 1}</a></div>
 
-            {!aiFixResponse && !aiLoadingForFix && !aiError && <div className="fix-section ai-callout"><h3>Generate a contextual AI fix</h3><p>The complete file is sent to your local model. The result is a minimal replacement plus a separate explanation for review.</p><button className="ai-btn btn-massive" onClick={requestFix}>Generate Fix with Ollama</button></div>}
+            {!aiFixResponse && !aiLoadingForFix && !aiError && <div className="fix-section ai-callout"><h3>Generate a contextual AI fix</h3><p>The complete file is sent to your configured AI provider. The result is a minimal replacement plus a separate explanation for review.</p><button className="ai-btn btn-massive" onClick={requestFix}>Generate Fix with AI</button></div>}
             {aiLoadingForFix && <div className="fix-section ai-loading"><div className="loading-dot">AI</div><strong>Generating a secure patch...</strong><span>Reading the complete file and checking the affected line.</span></div>}
             {aiError && <div className="fix-error"><strong>Could not generate a fix</strong><p>{aiError}</p><button onClick={requestFix}>Try again</button></div>}
 

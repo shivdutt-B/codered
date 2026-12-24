@@ -48,6 +48,7 @@ body {
 }
 .tab-btn:hover { background: rgba(255,255,255,0.05); color: var(--text-main); }
 .tab-btn.active { background: rgba(255,255,255,0.1); color: var(--text-main); box-shadow: inset 0 -2px 0 var(--accent); }
+.tab-count { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; }
 .tab-btn.ai-tab.active { box-shadow: inset 0 -2px 0 var(--ai-glow); color: #c4a1ff; }
 
 .controls { display: flex; align-items: center; gap: 12px; position: relative; }

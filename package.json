@@ -16,6 +16,23 @@
     "Other"
   ],
   "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "codered",
+          "title": "Codered",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "codered": [
+        {
+          "id": "codered.dashboardView",
+          "name": "Dashboard"
+        }
+      ]
+    },
     "commands": [
       {
         "command": "codered.scanFile",
@@ -84,6 +101,20 @@
           "default": "gemma4:e2b",
           "description": "The local Ollama model to use for AI Deep Scans"
         },
+        "codered.aiProvider": {
+          "type": "string",
+          "enum": [
+            "deepseek",
+            "ollama"
+          ],
+          "default": "deepseek",
+          "description": "AI provider for deep scans and AI fixes"
+        },
+        "codered.apiKey": {
+          "type": "string",
+          "default": "",
+          "description": "API key for the selected AI provider (e.g. DeepSeek)"
+        },
         "codered.aiScanConcurrency": {
           "type": "number",
           "default": 3,
@@ -149,6 +180,5 @@
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "semver": "^7.5.4"
-  },
-  "icon": "icon.png"
+  }
 }

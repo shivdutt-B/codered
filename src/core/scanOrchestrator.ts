@@ -2,9 +2,16 @@ import * as vscode from 'vscode';
 import { ThreatFinding, ThreatSeverity } from './types';
 import { SecretDetectionEngine } from '../engines/secretDetection';
 import { VulnerabilityEngine } from '../engines/vulnerabilityDetection';
-import { DependencyScanner } from '../engines/dependencyScanner';
 import { RemediationEngine } from '../engines/remediationEngine';
 import { isIgnoredWorkspacePath } from './workspaceFiles';
+
+const SEVERITY_ORDER: ThreatSeverity[] = [
+    ThreatSeverity.Critical,
+    ThreatSeverity.High,
+    ThreatSeverity.Medium,
+    ThreatSeverity.Low,
+    ThreatSeverity.Info
+];
 
 export class ScanOrchestrator {
     private lastFindings: ThreatFinding[] = [];
@@ -12,7 +19,6 @@ export class ScanOrchestrator {
     constructor(
         private secretDetectionEngine: SecretDetectionEngine,
         private vulnerabilityEngine: VulnerabilityEngine,
-        private dependencyScanner: DependencyScanner,
         private remediationEngine: RemediationEngine,
         private statusBarItem: vscode.StatusBarItem
     ) {}
@@ -24,14 +30,25 @@ export class ScanOrchestrator {
             return [];
         }
 
-        const secretFindings = this.secretDetectionEngine.scan(document);
-        const vulnerabilityFindings = this.vulnerabilityEngine.scan(document);
+        const config = vscode.workspace.getConfiguration('codered');
+        const minSeverityIndex = Math.max(0, SEVERITY_ORDER.indexOf(
+            config.get<ThreatSeverity>('severityThreshold', ThreatSeverity.Info)
+        ));
+
+        const secretFindings = config.get<boolean>('secretDetection.enabled', true)
+            ? this.secretDetectionEngine.scan(document)
+            : [];
+        const vulnerabilityFindings = config.get<boolean>('vulnerabilityDetection.enabled', true)
+            ? this.vulnerabilityEngine.scan(document)
+            : [];
 
         const filePath = document.uri.fsPath;
-        const allFindings = [...secretFindings, ...vulnerabilityFindings].map(f => ({
-            ...f,
-            file: filePath
-        }));
+        const allFindings = [...secretFindings, ...vulnerabilityFindings]
+            .filter(f => SEVERITY_ORDER.indexOf(f.severity) <= minSeverityIndex)
+            .map(f => ({
+                ...f,
+                file: filePath
+            }));
 
         this.lastFindings = allFindings;
         this.remediationEngine.updateFindings(document.uri.toString(), allFindings);

@@ -1,5 +1,5 @@
 import * as vscode from 'vscode';
-import { ThreatFinding, ThreatSeverity, ThreatCategory, FileProcessingItem, WorkspaceFile } from '../core/types';
+import { ThreatFinding, ThreatCategory, DependencyVulnerability, FileProcessingItem, WorkspaceFile } from '../core/types';
 import { DynamicIntelEngine, ThreatIntelItem } from '../engines/dynamicIntelEngine';
 import { AIEngine, AIFixAnalysis } from '../engines/aiEngine';
 import { createSafeLineReplacement } from '../utils/aiFix';
@@ -10,6 +10,7 @@ interface DashboardData {
   bySeverity: Record<string, number>;
   byCategory: Record<string, number>;
   findings: ThreatFinding[];
+  dependencies: DependencyVulnerability[];
   scanTimestamp: string;
   filesScanned: number;
   threatIntel: ThreatIntelItem[];
@@ -33,6 +34,7 @@ export class DashboardPanel {
   public static readonly viewType = 'coderedDashboard';
   private static persistedFindings: ThreatFinding[] = [];
   private static persistedFilesScanned = 0;
+  private static persistedDependencies: DependencyVulnerability[] = [];
   private readonly panel: vscode.WebviewPanel;
   private disposables: vscode.Disposable[] = [];
   private data: DashboardData;
@@ -71,6 +73,7 @@ export class DashboardPanel {
       bySeverity: {},
       byCategory: {},
       findings: DashboardPanel.persistedFindings.slice(),
+      dependencies: DashboardPanel.persistedDependencies.slice(),
       scanTimestamp: new Date().toISOString(),
       filesScanned: DashboardPanel.persistedFilesScanned,
       threatIntel: []
@@ -292,7 +295,7 @@ export class DashboardPanel {
       });
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : String(e);
-      vscode.window.showErrorMessage(`Ollama AI Error: ${errorMessage}`);
+      vscode.window.showErrorMessage(`AI Error: ${errorMessage}`);
       this.panel.webview.postMessage({ 
         command: 'aiError',
         findingId: finding.id,
@@ -501,6 +504,18 @@ export class DashboardPanel {
 
   private copyProcessingFiles(files: FileProcessingItem[]): FileProcessingItem[] {
     return files.map(file => ({ ...file, bySeverity: { ...file.bySeverity } }));
+  }
+
+  public static setDependencies(vulns: DependencyVulnerability[]): void {
+    DashboardPanel.persistedDependencies = vulns.slice();
+    if (DashboardPanel.currentPanel) {
+      DashboardPanel.currentPanel.updateDependencies(vulns);
+    }
+  }
+
+  public updateDependencies(vulns: DependencyVulnerability[]): void {
+    this.data.dependencies = vulns;
+    this.updateDataView();
   }
 
   public getFindings(): ThreatFinding[] {

@@ -10,6 +10,7 @@ import { ThreatFinding } from './core/types';
 import { AIEngine } from './engines/aiEngine';
 import { createSafeLineReplacement } from './utils/aiFix';
 import { CODE_FILE_EXCLUDE_GLOB, CODE_FILE_GLOB, isIgnoredWorkspacePath } from './core/workspaceFiles';
+import { SidebarActionsProvider } from './sidebar/sidebarView';
 
 let diagnosticCollection: vscode.DiagnosticCollection;
 
@@ -25,7 +26,8 @@ export function activate(context: vscode.ExtensionContext) {
 
     const ruleDatabase = new RuleDatabase();
 
-    const secretEngine = new SecretDetectionEngine();
+    const config = vscode.workspace.getConfiguration('codered');
+    const secretEngine = new SecretDetectionEngine(config.get<number>('entropyThreshold', 4.5));
     const vulnEngine = new VulnerabilityEngine(ruleDatabase);
     const dependencyScanner = new DependencyScanner();
     const remediationEngine = new RemediationEngine();
@@ -42,6 +44,10 @@ export function activate(context: vscode.ExtensionContext) {
             { scheme: 'file' },
             remediationEngine
         )
+    );
+
+    context.subscriptions.push(
+        vscode.window.registerTreeDataProvider('codered.dashboardView', new SidebarActionsProvider())
     );
 
     context.subscriptions.push(
@@ -86,7 +92,6 @@ export function activate(context: vscode.ExtensionContext) {
     const orchestrator = new ScanOrchestrator(
         secretEngine,
         vulnEngine,
-        dependencyScanner,
         remediationEngine,
         statusBarItem
     );
@@ -229,8 +234,13 @@ export function activate(context: vscode.ExtensionContext) {
 
     context.subscriptions.push(
         vscode.commands.registerCommand('codered.scanDependencies', async () => {
+            if (!vscode.workspace.getConfiguration('codered').get<boolean>('dependencyScanning.enabled', true)) {
+                vscode.window.showInformationMessage('Codered: Dependency scanning is disabled in settings.');
+                return;
+            }
             const results = await dependencyScanner.scanWorkspace();
-            vscode.window.showInformationMessage(`Codered: Found ${results.length} dependency vulnerability/vulnerabilities.`);
+            DashboardPanel.setDependencies(results);
+            vscode.window.showInformationMessage(`Codered: Found ${results.length} vulnerable dependenc${results.length === 1 ? 'y' : 'ies'}. See the dashboard.`);
         })
     );
 

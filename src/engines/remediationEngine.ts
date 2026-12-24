@@ -72,13 +72,13 @@ export class RemediationEngine implements vscode.CodeActionProvider, vscode.Code
 
             if (matchingFinding) {
                 const aiAction = new vscode.CodeAction(
-                    `✨ Generate AI Fix with Ollama for ${matchingFinding.rule || 'this issue'}`,
+                    `✨ Generate AI Fix for ${matchingFinding.rule || 'this issue'}`,
                     vscode.CodeActionKind.QuickFix
                 );
                 aiAction.diagnostics = [diagnostic];
                 aiAction.command = {
                     command: 'codered.applyAIFix',
-                    title: 'Generate AI Fix with Ollama',
+                    title: 'Generate AI Fix',
                     arguments: [document.uri, matchingFinding]
                 };
                 aiAction.isPreferred = false;
