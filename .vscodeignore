@@ -16,3 +16,4 @@ out/**
 *.py
 *.tex
 sample-project/**
+.vscode/**

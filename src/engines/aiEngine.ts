@@ -1,7 +1,7 @@
-import * as http from 'http';
-import * as https from 'https';
-import * as vscode from 'vscode';
-import { removeEchoedOriginalLine } from '../utils/aiFix';
+import * as http from "http";
+import * as https from "https";
+import * as vscode from "vscode";
+import { removeEchoedOriginalLine } from "../utils/aiFix";
 
 export interface AIFixAnalysis {
   explanation: string;
@@ -10,10 +10,10 @@ export interface AIFixAnalysis {
 }
 
 export class AIEngine {
-  private static readonly OLLAMA_URL = 'http://localhost:11434/api/generate';
-  private static readonly DEEPSEEK_URL = 'https://api.deepseek.com/chat/completions';
-  private static readonly DEEPSEEK_MODEL = 'deepseek-chat';
-
+  private static readonly OLLAMA_URL = "http://localhost:11434/api/generate";
+  private static readonly DEEPSEEK_URL =
+    "https://api.deepseek.com/chat/completions";
+  private static readonly DEEPSEEK_MODEL = "deepseek-chat";
 
   public static async analyzeVulnerability(
     ruleName: string,
@@ -21,11 +21,13 @@ export class AIEngine {
     fileContent: string,
     fileName: string,
     line: number,
-    refinement?: string
+    refinement?: string,
   ): Promise<AIFixAnalysis> {
     const sourceLines = fileContent.split(/\r?\n/);
     if (!Number.isInteger(line) || line < 0 || line >= sourceLines.length) {
-      throw new Error(`The finding points to an invalid source line (${line}).`);
+      throw new Error(
+        `The finding points to an invalid source line (${line}).`,
+      );
     }
     const sourceLine = sourceLines[line];
     const prompt = `You are a senior application security engineer reviewing one finding in a real source file.
@@ -35,7 +37,7 @@ Task: propose the smallest secure code change that fixes the finding. Use the co
 Finding rule: ${ruleName}
 Finding description: ${message}
 Affected line (0-indexed): ${line}
-${refinement ? `Developer's refinement request: ${refinement}\n` : ''}
+${refinement ? `Developer's refinement request: ${refinement}\n` : ""}
 
 Return ONLY one valid JSON object with exactly these string fields:
 {
@@ -65,14 +67,22 @@ ${sourceLine}
 
     const response = await this.requestLLM(prompt, 120000);
     const parsed = this.parseJsonObject(response);
-    if (typeof parsed.explanation !== 'string' || typeof parsed.replacement !== 'string') {
-      throw new Error('The AI model returned an incomplete fix. Expected explanation and replacement fields.');
+    if (
+      typeof parsed.explanation !== "string" ||
+      typeof parsed.replacement !== "string"
+    ) {
+      throw new Error(
+        "The AI model returned an incomplete fix. Expected explanation and replacement fields.",
+      );
     }
 
     return {
       explanation: parsed.explanation.trim(),
-      replacement: removeEchoedOriginalLine(this.cleanCode(parsed.replacement), sourceLine),
-      originalLine: sourceLine
+      replacement: removeEchoedOriginalLine(
+        this.cleanCode(parsed.replacement),
+        sourceLine,
+      ),
+      originalLine: sourceLine,
     };
   }
 
@@ -81,13 +91,22 @@ ${sourceLine}
     message: string,
     fileContent: string,
     fileName: string,
-    line: number
+    line: number,
   ): Promise<string> {
-    const result = await this.analyzeVulnerability(ruleName, message, fileContent, fileName, line);
+    const result = await this.analyzeVulnerability(
+      ruleName,
+      message,
+      fileContent,
+      fileName,
+      line,
+    );
     return result.replacement;
   }
 
-  public static async performDeepScan(fileContent: string, fileName: string): Promise<any[]> {
+  public static async performDeepScan(
+    fileContent: string,
+    fileName: string,
+  ): Promise<any[]> {
     const prompt = `You are a senior application security auditor. Analyze the complete source file below for actionable security vulnerabilities, insecure coding practices, and exploitable logic flaws.
 
 Return ONLY a valid JSON array. Do not return Markdown, commentary, or an object wrapping the array.
@@ -111,36 +130,58 @@ ${fileContent}
     const response = await this.requestLLM(prompt, 180000);
     const parsed = this.parseJsonValue(response);
     if (!Array.isArray(parsed)) {
-      throw new Error('The AI model returned an invalid deep-scan result; expected a JSON array.');
+      throw new Error(
+        "The AI model returned an invalid deep-scan result; expected a JSON array.",
+      );
     }
 
-    return parsed.filter(item => item && typeof item === 'object').map(item => ({
-      rule: typeof item.rule === 'string' ? item.rule : 'AI Insight',
-      message: typeof item.message === 'string' ? item.message : 'AI detected a potential issue.',
-      severity: typeof item.severity === 'string' ? item.severity : 'Medium',
-      line: Number.isFinite(item.line) ? Math.max(0, Math.floor(item.line)) : 0,
-      startCol: Number.isFinite(item.startCol) ? Math.max(0, Math.floor(item.startCol)) : 0,
-      endCol: Number.isFinite(item.endCol) ? Math.max(1, Math.floor(item.endCol)) : 1,
-      match: typeof item.match === 'string' ? item.match : ''
-    }));
+    return parsed
+      .filter((item) => item && typeof item === "object")
+      .map((item) => ({
+        rule: typeof item.rule === "string" ? item.rule : "AI Insight",
+        message:
+          typeof item.message === "string"
+            ? item.message
+            : "AI detected a potential issue.",
+        severity: typeof item.severity === "string" ? item.severity : "Medium",
+        line: Number.isFinite(item.line)
+          ? Math.max(0, Math.floor(item.line))
+          : 0,
+        startCol: Number.isFinite(item.startCol)
+          ? Math.max(0, Math.floor(item.startCol))
+          : 0,
+        endCol: Number.isFinite(item.endCol)
+          ? Math.max(1, Math.floor(item.endCol))
+          : 1,
+        match: typeof item.match === "string" ? item.match : "",
+      }));
   }
 
-  private static async requestLLM(prompt: string, timeout: number): Promise<string> {
-    const config = vscode.workspace.getConfiguration('codered');
-    const provider = config.get<string>('aiProvider', 'deepseek');
-    if (provider === 'ollama') {
-      return this.requestOllama(prompt, timeout, config.get<string>('ollamaModel', 'gemma4:e2b'));
+  private static async requestLLM(
+    prompt: string,
+    timeout: number,
+  ): Promise<string> {
+    const config = vscode.workspace.getConfiguration("codered");
+    const provider = config.get<string>("aiProvider", "deepseek");
+    if (provider === "ollama") {
+      return this.requestOllama(
+        prompt,
+        timeout,
+        config.get<string>("ollamaModel", "gemma4:e2b"),
+      );
     }
 
-    const apiKey = config.get<string>('apiKey', '');
+    const apiKey = config.get<string>("apiKey", "");
     if (!apiKey) {
-      throw new Error('No API key set. Add codered.apiKey in VS Code settings.');
+      throw new Error(
+        "No API key set. Add codered.apiKey in VS Code settings.",
+      );
     }
 
     const requestData = JSON.stringify({
       model: this.DEEPSEEK_MODEL,
-      messages: [{ role: 'user', content: prompt }],
-      stream: false
+      messages: [{ role: "user", content: prompt }],
+      stream: false,
     });
 
     return new Promise((resolve, reject) => {
@@ -152,50 +193,67 @@ ${fileContent}
         }
       };
 
-      const req = https.request(this.DEEPSEEK_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Length': Buffer.byteLength(requestData)
+      const req = https.request(
+        this.DEEPSEEK_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Length": Buffer.byteLength(requestData),
+          },
+          timeout,
         },
-        timeout
-      }, res => {
-        let data = '';
-        res.setEncoding('utf8');
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          if (res.statusCode !== 200) {
-            fail(`DeepSeek API error: ${res.statusCode} ${res.statusMessage || ''}`.trim());
-            return;
-          }
-          try {
-            const payload = JSON.parse(data);
-            const content = payload.choices?.[0]?.message?.content;
-            if (typeof content !== 'string') {
-              fail('DeepSeek returned no response text.');
+        (res) => {
+          let data = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => (data += chunk));
+          res.on("end", () => {
+            if (res.statusCode !== 200) {
+              fail(
+                `DeepSeek API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
+              );
               return;
             }
-            settled = true;
-            resolve(content);
-          } catch {
-            fail('Could not parse the response from DeepSeek.');
-          }
-        });
-      });
+            try {
+              const payload = JSON.parse(data);
+              const content = payload.choices?.[0]?.message?.content;
+              if (typeof content !== "string") {
+                fail("DeepSeek returned no response text.");
+                return;
+              }
+              settled = true;
+              resolve(content);
+            } catch {
+              fail("Could not parse the response from DeepSeek.");
+            }
+          });
+        },
+      );
 
-      req.on('error', error => fail(`Could not connect to DeepSeek API. ${error.message}`));
-      req.on('timeout', () => {
+      req.on("error", (error) =>
+        fail(`Could not connect to DeepSeek API. ${error.message}`),
+      );
+      req.on("timeout", () => {
         req.destroy();
-        fail('DeepSeek API timed out. The model may be busy.');
+        fail("DeepSeek API timed out. The model may be busy.");
       });
       req.write(requestData);
       req.end();
     });
   }
 
-  private static requestOllama(prompt: string, timeout: number, model: string): Promise<string> {
-    const requestData = JSON.stringify({ model, prompt, stream: false, format: 'json' });
+  private static requestOllama(
+    prompt: string,
+    timeout: number,
+    model: string,
+  ): Promise<string> {
+    const requestData = JSON.stringify({
+      model,
+      prompt,
+      stream: false,
+      format: "json",
+    });
 
     return new Promise((resolve, reject) => {
       let settled = false;
@@ -206,40 +264,52 @@ ${fileContent}
         }
       };
 
-      const req = http.request(this.OLLAMA_URL, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(requestData)
+      const req = http.request(
+        this.OLLAMA_URL,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": Buffer.byteLength(requestData),
+          },
+          timeout,
         },
-        timeout
-      }, res => {
-        let data = '';
-        res.setEncoding('utf8');
-        res.on('data', chunk => data += chunk);
-        res.on('end', () => {
-          if (res.statusCode !== 200) {
-            fail(`Ollama API error: ${res.statusCode} ${res.statusMessage || ''}`.trim());
-            return;
-          }
-          try {
-            const payload = JSON.parse(data);
-            if (typeof payload.response !== 'string') {
-              fail('Ollama returned no response text.');
+        (res) => {
+          let data = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk) => (data += chunk));
+          res.on("end", () => {
+            if (res.statusCode !== 200) {
+              fail(
+                `Ollama API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
+              );
               return;
             }
-            settled = true;
-            resolve(payload.response);
-          } catch {
-            fail('Could not parse the response from Ollama.');
-          }
-        });
-      });
+            try {
+              const payload = JSON.parse(data);
+              if (typeof payload.response !== "string") {
+                fail("Ollama returned no response text.");
+                return;
+              }
+              settled = true;
+              resolve(payload.response);
+            } catch {
+              fail("Could not parse the response from Ollama.");
+            }
+          });
+        },
+      );
 
-      req.on('error', error => fail(`Could not connect to Ollama at localhost:11434. ${error.message}`));
-      req.on('timeout', () => {
+      req.on("error", (error) =>
+        fail(
+          `Could not connect to Ollama at localhost:11434. ${error.message}`,
+        ),
+      );
+      req.on("timeout", () => {
         req.destroy();
-        fail('Ollama timed out. The model may still be loading or the file may be too large.');
+        fail(
+          "Ollama timed out. The model may still be loading or the file may be too large.",
+        );
       });
       req.write(requestData);
       req.end();
@@ -247,29 +317,38 @@ ${fileContent}
   }
 
   private static parseJsonValue(response: string): any {
-    const cleaned = response.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+    const cleaned = response
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
     try {
       return JSON.parse(cleaned);
     } catch {
-      const candidates = [cleaned.indexOf('['), cleaned.indexOf('{')].filter(index => index >= 0);
+      const candidates = [cleaned.indexOf("["), cleaned.indexOf("{")].filter(
+        (index) => index >= 0,
+      );
       const first = candidates.length ? Math.min(...candidates) : -1;
-      const last = Math.max(cleaned.lastIndexOf(']'), cleaned.lastIndexOf('}'));
+      const last = Math.max(cleaned.lastIndexOf("]"), cleaned.lastIndexOf("}"));
       if (first >= 0 && last > first) {
         return JSON.parse(cleaned.slice(first, last + 1));
       }
-      throw new Error('The AI model did not return valid JSON.');
+      throw new Error("The AI model did not return valid JSON.");
     }
   }
 
   private static parseJsonObject(response: string): Record<string, any> {
     const value = this.parseJsonValue(response);
-    if (!value || Array.isArray(value) || typeof value !== 'object') {
-      throw new Error('The AI model returned JSON in the wrong shape.');
+    if (!value || Array.isArray(value) || typeof value !== "object") {
+      throw new Error("The AI model returned JSON in the wrong shape.");
     }
     return value;
   }
 
   private static cleanCode(value: string): string {
-    return value.replace(/^```[a-z0-9_-]*\s*/i, '').replace(/\s*```$/i, '').trim();
+    return value
+      .replace(/^```[a-z0-9_-]*\s*/i, "")
+      .replace(/\s*```$/i, "")
+      .trim();
   }
 }

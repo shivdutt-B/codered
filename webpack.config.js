@@ -33,7 +33,7 @@ const extensionConfig = {
 
 const webviewConfig = {
   target: 'web',
-  mode: 'none',
+  mode: 'development',
   entry: './src/webview/index.tsx',
   output: {
     path: path.resolve(__dirname, 'dist'),

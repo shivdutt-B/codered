@@ -253,6 +253,24 @@ export function activate(context: vscode.ExtensionContext) {
     if (vscode.window.activeTextEditor) {
         triggerScan(vscode.window.activeTextEditor.document);
     }
+
+    if (context.extensionMode === vscode.ExtensionMode.Development) {
+        const distUri = vscode.Uri.joinPath(context.extensionUri, 'dist');
+        const watcher = vscode.workspace.createFileSystemWatcher(
+            new vscode.RelativePattern(distUri, '*.js')
+        );
+        let reloadTimer: NodeJS.Timeout | undefined;
+        const scheduleReload = () => {
+            if (reloadTimer) clearTimeout(reloadTimer);
+            reloadTimer = setTimeout(() => {
+                reloadTimer = undefined;
+                vscode.commands.executeCommand('workbench.action.reloadWindow');
+            }, 300);
+        };
+        watcher.onDidChange(scheduleReload);
+        watcher.onDidCreate(scheduleReload);
+        context.subscriptions.push(watcher);
+    }
 }
 
 export function deactivate() {
