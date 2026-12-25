@@ -147,7 +147,6 @@ export class DependencyScanner {
         deps.push({ name: match[1], version: match[2] || 'unknown', isDev: false });
       }
     }
-    return deps;
   }
 
   private async queryOSV(packageName: string, version: string, ecosystem: string): Promise<DependencyVulnerability[]> {
