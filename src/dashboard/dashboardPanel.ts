@@ -12,6 +12,7 @@ import {
   ThreatIntelItem,
 } from "../engines/dynamicIntelEngine";
 import { AIEngine, AIFixAnalysis } from "../engines/aiEngine";
+import { AI_PROVIDERS, isAIProviderId } from "../engines/aiProviders";
 import {
   CUSTOM_RULES_FILE,
   normalizeCustomRule,
@@ -152,8 +153,11 @@ export class DashboardPanel {
           case "openCustomRules":
             this.openCustomRules();
             return;
-          case "setApiKey":
-            vscode.commands.executeCommand("codered.setApiKey");
+          case "setAIProvider":
+          case "setAIModel":
+          case "setAIKey":
+          case "testAI":
+            this.changeAISettings(message);
             return;
           case "scanDependencies":
             vscode.commands.executeCommand("codered.scanDependencies");
@@ -164,6 +168,7 @@ export class DashboardPanel {
           case "ready":
             this.refreshData();
             this.sendWorkspaceFiles();
+            this.sendAISettings();
             return;
         }
       },
@@ -193,6 +198,61 @@ export class DashboardPanel {
   private async fetchIntel() {
     this.threatIntel = await DynamicIntelEngine.getLatestIntel();
     this.refreshData();
+  }
+
+  public async sendAISettings(): Promise<void> {
+    this.post({ command: "aiSettings", settings: await AIEngine.getSettings() });
+  }
+
+  private async changeAISettings(message: any): Promise<void> {
+    const status = (text: string, isError = false) =>
+      this.post({ command: "aiStatus", text, isError });
+    try {
+      const { command, provider } = message;
+      if (command === "testAI") {
+        const { label } = AI_PROVIDERS[AIEngine.getProvider()];
+        status(`Testing ${label}…`);
+        await AIEngine.testConnection();
+        status(`${label} is working.`);
+        return;
+      }
+
+      if (!isAIProviderId(provider)) return;
+      const { label } = AI_PROVIDERS[provider];
+      if (command === "setAIKey") {
+        const key = String(message.key ?? "");
+        await AIEngine.setApiKey(provider, key);
+        status(`${label} key ${key.trim() ? "saved" : "removed"}.`);
+      } else if (command === "setAIProvider") {
+        await this.updateSetting("aiProvider", provider);
+        status("");
+      } else {
+        const model = String(message.model ?? "").trim() || undefined;
+        if (provider === "ollama") {
+          await this.updateSetting("ollamaModel", model);
+        } else {
+          const models = vscode.workspace
+            .getConfiguration("codered")
+            .get<Record<string, string>>("aiModels", {});
+          // Undefined values are dropped when settings.json is written.
+          await this.updateSetting("aiModels", { ...models, [provider]: model });
+        }
+        status(model ? `${label} will use ${model}.` : `${label} will use its default model.`);
+      }
+      await this.sendAISettings();
+    } catch (e) {
+      status(e instanceof Error ? e.message : String(e), true);
+    }
+  }
+
+  /** Writes to the workspace if it already overrides the setting, or the change would have no effect. */
+  private async updateSetting(key: string, value: unknown): Promise<void> {
+    const config = vscode.workspace.getConfiguration("codered");
+    const target =
+      config.inspect(key)?.workspaceValue === undefined
+        ? vscode.ConfigurationTarget.Global
+        : vscode.ConfigurationTarget.Workspace;
+    await config.update(key, value, target);
   }
 
   private customRulesUri(): vscode.Uri | undefined {

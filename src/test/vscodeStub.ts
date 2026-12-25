@@ -53,7 +53,7 @@ const stub = {
   workspace: {
     openTextDocument: async () => ui.document,
     applyEdit: async (edit: { text: string }) => { ui.edits.push(edit.text); return true; },
-    getConfiguration: () => ({ get: (key: string, fallback: unknown) => settings[key] ?? fallback }),
+    getConfiguration: () => ({ get: (key: string, fallback?: unknown) => settings[key] ?? fallback }),
     getWorkspaceFolder: (uri: Uri) => inWorkspace(uri.fsPath) ? { uri: new Uri(WORKSPACE) } : undefined,
     asRelativePath: (file: string) => inWorkspace(file) ? file.slice(WORKSPACE.length + 1) : file,
     fs: {

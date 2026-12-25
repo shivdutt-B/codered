@@ -67,7 +67,7 @@ Codered starts with VS Code and scans the file you are working in. To scan every
 | `Codered: Scan Current File for Threats` | Scans the open file |
 | `Codered: Scan Entire Workspace` | Scans all supported files |
 | `Codered: Scan Dependencies for Vulnerabilities` | Checks your packages against OSV.dev |
-| `Codered: Set AI API Key` | Saves or removes your DeepSeek key |
+| `Codered: Set AI API Key` | Saves or removes the key for the selected AI provider |
 
 You can also:
 
@@ -84,7 +84,7 @@ You can also:
 | **AI scan** | Choose which files to send to the AI, and follow the progress |
 | **Dependencies** | Known vulnerabilities, grouped by package, with fixed versions where available |
 | **Threat intel** | Recently exploited vulnerabilities reported by CISA. These are news, not findings in your code. |
-| **Settings** | Your API key and custom rules |
+| **Settings** | AI provider, API keys, model and custom rules |
 
 The grade reflects the worst open finding in your code. Dependency vulnerabilities do not affect it.
 
@@ -116,12 +116,17 @@ Always read a fix before relying on it. A more secure line can still change how 
 
 ## AI setup
 
-### DeepSeek (default)
+Open the dashboard and go to **Settings**. Choose a provider and a model, paste the provider's API key and select **Save key**. **Test** sends a tiny request, without any of your code, to check that the key and model work.
 
-1. Create an API key in your DeepSeek account.
-2. Run `Codered: Set AI API Key` and paste it.
+| Provider | Default model | Runs |
+|---|---|---|
+| DeepSeek (default) | `deepseek-flash` | In the cloud |
+| OpenAI | `gpt-6.2-sol` | In the cloud |
+| Gemini | `gemini-helium` | In the cloud |
+| Claude | `claude-opus-5-6` | In the cloud |
+| Ollama | `gemma4:e2b` | On your machine, no key needed |
 
-The key is kept in VS Code's secret storage. Codered uses the `deepseek-flash` model, and DeepSeek bills your account for usage.
+Each provider keeps its own key in VS Code's secret storage, so you can switch without entering keys again. **Saved keys and models** lists what you have stored, showing only the end of each key. The provider bills your account for usage.
 
 ### Ollama (local)
 
@@ -129,7 +134,7 @@ Use [Ollama](https://ollama.com) to keep your code on your machine.
 
 1. Install and start Ollama.
 2. Download a model, for example `ollama pull gemma4:e2b`.
-3. Set `codered.aiProvider` to `ollama`, and `codered.ollamaModel` to the model you downloaded.
+3. In the dashboard under **Settings**, choose **Ollama** and pick the model you downloaded.
 
 Codered connects to Ollama at `http://localhost:11434`. Results depend on the model, and small models miss more.
 
@@ -220,11 +225,12 @@ In a JSON file, write each backslash in a pattern twice. Rules with an invalid p
 | `codered.vulnerabilityDetection.enabled` | `true` | Look for vulnerable code |
 | `codered.dependencyScanning.enabled` | `true` | Allow dependency scans |
 | `codered.entropyThreshold` | `4.5` | How random a string must look to be reported. Raise it if you see too many false alarms. |
-| `codered.aiProvider` | `deepseek` | `deepseek` or `ollama` |
+| `codered.aiProvider` | `deepseek` | `deepseek`, `openai`, `gemini`, `claude` or `ollama` |
+| `codered.aiModels` | `{}` | Model for each cloud provider, from the dashboard's list, such as `{ "openai": "gpt-6-luna" }` |
 | `codered.ollamaModel` | `gemma4:e2b` | Model to use with Ollama |
 | `codered.aiScanConcurrency` | `3` | Files the AI scan sends at the same time, from 1 to 8 |
 
-`codered.apiKey` is deprecated. A key entered there is moved to secret storage the next time Codered starts.
+`codered.apiKey` is deprecated. A DeepSeek key entered there is moved to secret storage the next time Codered starts.
 
 ## Privacy
 
@@ -233,22 +239,26 @@ In a JSON file, write each backslash in a pattern twice. Rules with an invalid p
 | Regular scan | Nothing |
 | Dependency scan | Package names and versions, sent to OSV.dev |
 | Threat intel | Nothing about your code. The catalog is downloaded from CISA when the dashboard opens. |
-| AI scan and AI fixes with DeepSeek | The whole file and its path, with detected secrets masked |
+| AI scan and AI fixes with DeepSeek, OpenAI, Gemini or Claude | The whole file and its path, with detected secrets masked, sent to the provider you selected |
 | AI scan and AI fixes with Ollama | Nothing |
 
-Masking covers only the secrets Codered recognizes. Do not send a file to DeepSeek if it must not leave your machine.
+Masking covers only the secrets Codered recognizes. If a file must not leave your machine, use Ollama. What a provider does with your code depends on its terms and your account. Codered asks OpenAI not to store requests.
 
 The dashboard shortens secrets in the findings list. Codered collects no telemetry.
 
 ## Troubleshooting
 
-**"No API key set"**: run `Codered: Set AI API Key`, or switch `codered.aiProvider` to `ollama`.
+**"No API key set"**: add a key in the dashboard under **Settings**, or choose Ollama.
 
-**"DeepSeek API error: 401"**: the key is wrong or has been deleted. Set a new one.
+**"API error: 401"**, or "API key not valid" from Gemini: the key is wrong or has been deleted. Save a new one.
 
-**"DeepSeek API error: 402"**: your DeepSeek account is out of credit.
+**"API error: 402"** or **"429"**: the account is out of credit or has hit a usage limit.
 
-**"Could not connect to DeepSeek"**: try again, then check your connection, VPN or proxy. On networks where only IPv4 or only IPv6 works, the first attempt can take over a minute to fail.
+**"API error: 404"**: the model name is wrong, or your account cannot use that model. Choose another one under **Model**.
+
+**"The model declined this request"**: the provider's safety checks stopped it, which can happen with security code. Try another provider.
+
+**"Could not connect"**: try again, then check your connection, VPN or proxy. On networks where only IPv4 or only IPv6 works, the first attempt can take over a minute to fail.
 
 **"Could not connect to Ollama"**: check that Ollama is running and that the model in `codered.ollamaModel` is installed.
 

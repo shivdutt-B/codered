@@ -8,6 +8,7 @@ import { ScanOrchestrator, toDiagnostic } from './core/scanOrchestrator';
 import { RuleDatabase } from './rules/ruleDatabase';
 import { ThreatFinding } from './core/types';
 import { AIEngine } from './engines/aiEngine';
+import { AI_PROVIDERS } from './engines/aiProviders';
 import { CODE_FILE_EXCLUDE_GLOB, CODE_FILE_GLOB, isIgnoredWorkspacePath } from './core/workspaceFiles';
 import { SidebarActionsProvider } from './sidebar/sidebarView';
 
@@ -20,7 +21,7 @@ async function migrateApiKey(): Promise<void> {
     const apiKey = inspected?.workspaceValue || inspected?.globalValue;
     if (!apiKey) return;
 
-    await AIEngine.setApiKey(apiKey);
+    await AIEngine.setApiKey('deepseek', apiKey);
     if (inspected?.globalValue !== undefined) await config.update('apiKey', undefined, vscode.ConfigurationTarget.Global);
     if (inspected?.workspaceValue !== undefined) await config.update('apiKey', undefined, vscode.ConfigurationTarget.Workspace);
     vscode.window.showInformationMessage('Codered: Moved your AI API key from settings into secure storage.');
@@ -52,6 +53,14 @@ export function activate(context: vscode.ExtensionContext) {
         ),
         vscode.languages.registerCodeLensProvider({ scheme: 'file' }, remediationEngine),
         vscode.window.registerTreeDataProvider('codered.dashboardView', new SidebarActionsProvider())
+    );
+
+    // Keeps the dashboard's AI settings right when they are changed elsewhere.
+    context.subscriptions.push(
+        context.secrets.onDidChange(() => DashboardPanel.currentPanel?.sendAISettings()),
+        vscode.workspace.onDidChangeConfiguration(event => {
+            if (event.affectsConfiguration('codered')) DashboardPanel.currentPanel?.sendAISettings();
+        })
     );
 
     // Squiggles, code lenses and the status bar all follow the shared findings, AI ones included.
@@ -118,15 +127,25 @@ export function activate(context: vscode.ExtensionContext) {
         }),
 
         vscode.commands.registerCommand('codered.setApiKey', async () => {
+            const provider = AIEngine.getProvider();
+            const { label, keyUrl } = AI_PROVIDERS[provider];
+            if (!keyUrl) {
+                vscode.window.showInformationMessage(`Codered: ${label} does not need an API key.`);
+                return;
+            }
             const apiKey = await vscode.window.showInputBox({
-                title: 'Codered: DeepSeek API key',
+                title: `Codered: ${label} API key`,
                 prompt: 'Stored in VS Code secret storage. Leave empty to remove the saved key.',
                 password: true,
                 ignoreFocusOut: true
             });
             if (apiKey === undefined) return;
-            await AIEngine.setApiKey(apiKey.trim());
-            vscode.window.showInformationMessage(`Codered: API key ${apiKey.trim() ? 'saved' : 'removed'}.`);
+            try {
+                await AIEngine.setApiKey(provider, apiKey);
+                vscode.window.showInformationMessage(`Codered: ${label} API key ${apiKey.trim() ? 'saved' : 'removed'}.`);
+            } catch (e) {
+                vscode.window.showErrorMessage(`Codered: ${e instanceof Error ? e.message : e}`);
+            }
         }),
 
         // The Explorer and editor menus pass the clicked file; the palette and keybinding pass nothing.

@@ -48,12 +48,12 @@ button.icon, button.link { background: none; border-color: transparent; }
 button.icon { padding: 0 6px; font-size: 1.3em; line-height: 1.3; color: var(--fg); }
 button.link { padding: 0; justify-self: start; color: var(--vscode-textLink-foreground, #4daafc); }
 button.link:hover:not(:disabled) { background: none; }
-input:not([type=checkbox]), select {
+input:not([type=checkbox], [type=radio]), select {
   font: inherit; min-width: 0; padding: 3px 6px; border-radius: 2px;
   color: var(--vscode-input-foreground, #cccccc); background: var(--vscode-input-background, #313131); border: 1px solid var(--vscode-input-border, var(--line));
 }
 input::placeholder { color: var(--vscode-input-placeholderForeground, #989898); }
-input[type=checkbox] { margin: 0; accent-color: var(--vscode-button-background, #0078d4); }
+input[type=checkbox], input[type=radio] { margin: 0; accent-color: var(--vscode-button-background, #0078d4); }
 :focus-visible { outline: 1px solid var(--focus); outline-offset: -1px; }
 
 /* Frame: the header stays put, each pane scrolls on its own */
@@ -143,7 +143,7 @@ progress::-webkit-progress-value { background: var(--vscode-progressBar-backgrou
 .page { max-width: 1000px; padding: 14px 16px 32px; display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .lead { max-width: 75ch; margin-bottom: 8px; }
-.page > .page-head:not(:first-child) { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
+.page > :not(:first-child).page-head { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .page .group > summary { padding-right: 0; }
 .file-row { flex-wrap: wrap; padding: 4px 6px; cursor: pointer; }
 .file-row:hover { background: var(--hover); }
@@ -159,6 +159,19 @@ progress::-webkit-progress-value { background: var(--vscode-progressBar-backgrou
 .intel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 2px; }
 .intel-head time { margin-left: auto; }
 .intel p { max-width: 90ch; }
+.ai-settings { display: grid; gap: 8px; }
+.provider-fields { display: grid; gap: 12px; max-width: 520px; margin: 4px 0; }
+.provider-fields form { display: grid; gap: 3px; }
+.provider-fields a { justify-self: start; }
+.provider-fields select { width: 100%; }
+.saved { width: 100%; max-width: 720px; border-collapse: collapse; text-align: left; }
+.saved th { font-weight: 600; color: var(--muted); }
+.saved th, .saved td { padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.saved code { white-space: nowrap; }
+.saved td:last-child { padding-right: 0; text-align: right; white-space: nowrap; }
+.saved td > * + button { margin-left: 8px; }
+.ai-settings h3 { margin-top: 12px; }
+.ai-settings [role=status] { align-self: center; min-width: 0; overflow-wrap: anywhere; }
 .rule-form { display: grid; gap: 12px; max-width: 520px; }
 .rule-form label { display: grid; gap: 3px; }
 .rule-form button { justify-self: start; }
@@ -178,5 +191,11 @@ progress::-webkit-progress-value { background: var(--vscode-progressBar-backgrou
   .advisory-row { flex-wrap: wrap; }
   .advisory-row > a { flex: 1; }
   .advisory-row > span:nth-child(3) { flex-basis: 100%; }
+}
+@media (max-width: 460px) {
+  .saved, .saved tbody, .saved tr { display: block; }
+  .saved thead { display: none; }
+  .saved tr { padding: 6px 0; border-bottom: 1px solid var(--line); }
+  .saved td, .saved td:last-child { display: block; padding: 2px 0; border: 0; text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) { .busy::before { animation: none; } }

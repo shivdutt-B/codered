@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DependencyVulnerability, FileProcessingItem, ThreatFinding, WorkspaceFile } from '../core/types';
+import type { AISettings } from '../engines/aiProviders';
 import type { ThreatIntelItem } from '../engines/dynamicIntelEngine';
+import AiSettingsForm, { type AIStatus } from './components/AiSettingsForm';
 import AiScanView from './components/AiScanView';
 import CustomRuleForm from './components/CustomRuleForm';
 import DependenciesView from './components/DependenciesView';
@@ -38,12 +40,16 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string>();
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
   const [run, setRun] = useState<FileProcessingItem[]>([]);
+  const [aiSettings, setAiSettings] = useState<AISettings>();
+  const [aiStatus, setAiStatus] = useState<AIStatus>();
   const [progress, setProgress] = useState<DeepScanProgress | null>(null);
 
   useEffect(() => {
     const onMessage = ({ data: message }: MessageEvent) => {
       if (message.command === 'updateData') setData(message.data);
       else if (message.command === 'workspaceFiles') setWorkspaceFiles(message.files || []);
+      else if (message.command === 'aiSettings') setAiSettings(message.settings);
+      else if (message.command === 'aiStatus') setAiStatus(message);
       else if (message.command === 'deepScanProgress') {
         setProgress(message.progress);
         if (message.progress.files) setRun(message.progress.files);
@@ -103,8 +109,7 @@ export default function App() {
         {tab === 'threatIntel' && <div className="pane"><ThreatIntelView items={data.threatIntel} /></div>}
         <div hidden={tab !== 'settings'} className="pane">
           <div className="page">
-            <div className="page-head"><h2>AI provider key</h2><button onClick={() => post('setApiKey')}>Set API key</button></div>
-            <p className="muted lead">Needed for DeepSeek. The key is kept in VS Code secret storage, not in settings.</p>
+            {aiSettings && <AiSettingsForm settings={aiSettings} status={aiStatus} />}
             <div className="page-head"><h2>Custom rules</h2><button onClick={() => post('openCustomRules')}>Open .codered.json</button></div>
             <p className="muted lead">Rules are saved to .codered.json in the first workspace folder. Open the file to edit or remove them.</p>
             <CustomRuleForm />

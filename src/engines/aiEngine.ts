@@ -2,10 +2,19 @@ import * as http from "http";
 import * as https from "https";
 import * as vscode from "vscode";
 import { ThreatSeverity } from "../core/types";
+import {
+  AI_PROVIDERS,
+  AIProviderId,
+  AISettings,
+  installedOllamaModels,
+  isAIProviderId,
+} from "./aiProviders";
 import { removeEchoedOriginalLine } from "../utils/aiFix";
 import { REDACTED, SecretDetectionEngine } from "./secretDetection";
 
-const API_KEY_SECRET = "codered.apiKey";
+// DeepSeek came first, so its key keeps the original name.
+const secretName = (provider: AIProviderId) =>
+  provider === "deepseek" ? "codered.apiKey" : `codered.apiKey.${provider}`;
 // Formats where a secret can appear without quotes.
 const CONFIG_FILE =
   /(?:^|[\\/.])(?:env(?:\.[\w-]+)?|ya?ml|sh|bash|bat|ini|toml|properties|dockerfile)$/i;
@@ -27,10 +36,6 @@ export interface DeepScanFinding {
 }
 
 export class AIEngine {
-  private static readonly OLLAMA_URL = "http://localhost:11434/api/generate";
-  private static readonly DEEPSEEK_URL =
-    "https://api.deepseek.com/chat/completions";
-  private static readonly DEEPSEEK_MODEL = "deepseek-flash";
   private static readonly secretEngine = new SecretDetectionEngine();
   private static secrets?: vscode.SecretStorage;
 
@@ -38,23 +43,67 @@ export class AIEngine {
     this.secrets = secrets;
   }
 
-  public static async setApiKey(apiKey: string): Promise<void> {
+  /** An empty key removes the saved one. */
+  public static async setApiKey(
+    provider: AIProviderId,
+    apiKey: string,
+  ): Promise<void> {
     if (!this.secrets) throw new Error("Secret storage is not available.");
-    if (apiKey) await this.secrets.store(API_KEY_SECRET, apiKey);
-    else await this.secrets.delete(API_KEY_SECRET);
+    const key = apiKey.trim();
+    if (/[^\x21-\x7e]/.test(key))
+      throw new Error("That does not look like an API key.");
+    if (key) await this.secrets.store(secretName(provider), key);
+    else await this.secrets.delete(secretName(provider));
   }
 
-  private static usesOllama(): boolean {
-    return (
-      vscode.workspace
-        .getConfiguration("codered")
-        .get<string>("aiProvider", "deepseek") === "ollama"
-    );
+  public static getProvider(): AIProviderId {
+    const provider = vscode.workspace
+      .getConfiguration("codered")
+      .get<string>("aiProvider");
+    return isAIProviderId(provider) ? provider : "deepseek";
+  }
+
+  private static getModel(provider: AIProviderId): string {
+    const config = vscode.workspace.getConfiguration("codered");
+    const { defaultModel, models } = AI_PROVIDERS[provider];
+    if (provider === "ollama")
+      return config.get<string>("ollamaModel")?.trim() || defaultModel;
+    const model = config.get<Record<string, string>>("aiModels", {})[provider];
+    return models.includes(model) ? model : defaultModel;
+  }
+
+  public static async getSettings(): Promise<AISettings> {
+    const ids = Object.keys(AI_PROVIDERS) as AIProviderId[];
+    return {
+      provider: this.getProvider(),
+      providers: await Promise.all(
+        ids.map(async (id) => {
+          const { label, defaultModel, models, keyUrl } = AI_PROVIDERS[id];
+          const key = (await this.secrets?.get(secretName(id))) ?? "";
+          return {
+            id,
+            label,
+            defaultModel,
+            keyUrl,
+            model: this.getModel(id),
+            models: id === "ollama" ? await installedOllamaModels() : models,
+            hasKey: key !== "",
+            // Too short to be real: showing 4 characters would give most of it away.
+            keyHint: key.length >= 16 ? key.slice(-4) : "",
+          };
+        }),
+      ),
+    };
+  }
+
+  /** Sends a tiny request, without any code, to check the key and the model. */
+  public static async testConnection(): Promise<void> {
+    await this.requestLLM("Reply with the word OK.", 30000, false);
   }
 
   /** Masks detected secrets unless the model runs locally. */
   private static prepareSource(content: string, fileName: string): string {
-    if (this.usesOllama()) return content;
+    if (this.getProvider() === "ollama") return content;
     return this.secretEngine.redact(
       content,
       CONFIG_FILE.test(fileName) ? "properties" : "",
@@ -166,7 +215,7 @@ ${REDACTED} marks a hardcoded secret that was masked before sending. The secret 
 ${this.prepareSource(fileContent, fileName)}
 </file>`;
 
-    const response = await this.requestLLM(prompt, 180000, false, signal);
+    const response = await this.requestLLM(prompt, 300000, false, signal);
     const parsed = this.unwrapArray(this.parseJsonValue(response));
     if (!parsed) {
       throw new Error(
@@ -221,50 +270,28 @@ ${this.prepareSource(fileContent, fileName)}
     expectObject: boolean,
     signal?: AbortSignal,
   ): Promise<string> {
-    if (this.usesOllama()) {
-      const payload = await this.postJson(
-        "Ollama",
-        this.OLLAMA_URL,
-        {
-          model: vscode.workspace
-            .getConfiguration("codered")
-            .get<string>("ollamaModel", "gemma4:e2b"),
-          prompt,
-          stream: false,
-          // JSON mode pushes models towards an object, so leave it off when an array is expected.
-          ...(expectObject ? { format: "json" } : {}),
-        },
-        {},
-        timeout,
-        signal,
+    const id = this.getProvider();
+    const provider = AI_PROVIDERS[id];
+    const model = this.getModel(id);
+    const apiKey = await this.secrets?.get(secretName(id));
+    if (provider.keyUrl && !apiKey) {
+      throw new Error(
+        `No ${provider.label} API key set. Add one in the dashboard under Settings, or run "Codered: Set AI API Key".`,
       );
-      if (typeof payload?.response !== "string")
-        throw new Error("Ollama returned no response text.");
-      return payload.response;
     }
 
-    const apiKey = await this.secrets?.get(API_KEY_SECRET);
-    if (!apiKey) {
-      throw new Error(
-        'No API key set. Run "Codered: Set AI API Key" from the command palette.',
-      );
-    }
     const payload = await this.postJson(
-      "DeepSeek",
-      this.DEEPSEEK_URL,
-      {
-        model: this.DEEPSEEK_MODEL,
-        messages: [{ role: "user", content: prompt }],
-        stream: false,
-      },
-      { Authorization: `Bearer ${apiKey}` },
+      provider.label,
+      provider.url(model),
+      provider.body(model, prompt, expectObject),
+      provider.headers(apiKey ?? ""),
       timeout,
       signal,
     );
-    const content = payload?.choices?.[0]?.message?.content;
-    if (typeof content !== "string")
-      throw new Error("DeepSeek returned no response text.");
-    return content;
+    const text = provider.read(payload);
+    if (typeof text !== "string" || !text.trim())
+      throw new Error(`${provider.label} returned no response text.`);
+    return text;
   }
 
   private static postJson(
@@ -298,7 +325,7 @@ ${this.prepareSource(fileContent, fileName)}
             if (res.statusCode !== 200) {
               reject(
                 new Error(
-                  `${provider} API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
+                  `${provider} API error: ${res.statusCode} ${this.errorDetail(data) || res.statusMessage || ""}`.trim(),
                 ),
               );
               return;
@@ -316,7 +343,12 @@ ${this.prepareSource(fileContent, fileName)}
 
       // Only the first rejection counts, so the timeout message wins over the error destroy() causes.
       req.on("error", (error) =>
-        reject(new Error(`Could not connect to ${provider}. ${error.message}`)),
+        reject(
+          new Error(
+            // A failed connection to several addresses has an empty message, only a code.
+            `Could not connect to ${provider}. ${error.message || (error as NodeJS.ErrnoException).code || ""}`.trim(),
+          ),
+        ),
       );
       req.on("timeout", () => {
         reject(
@@ -329,6 +361,17 @@ ${this.prepareSource(fileContent, fileName)}
       req.write(requestData);
       req.end();
     });
+  }
+
+  /** All providers explain errors as {"error": {"message"}}, except Ollama with {"error": "..."}. */
+  private static errorDetail(body: string): string {
+    try {
+      const { error } = JSON.parse(body);
+      const message = typeof error === "string" ? error : error?.message;
+      return typeof message === "string" ? message.slice(0, 300) : "";
+    } catch {
+      return "";
+    }
   }
 
   private static parseJsonValue(response: string): any {

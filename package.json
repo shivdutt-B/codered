@@ -109,15 +109,30 @@
           "type": "string",
           "enum": [
             "deepseek",
+            "openai",
+            "gemini",
+            "claude",
             "ollama"
           ],
           "default": "deepseek",
-          "description": "AI provider for deep scans and AI fixes. DeepSeek receives the full contents of the files you scan or fix, with detected secrets masked. Ollama keeps everything on this machine."
+          "description": "AI provider for AI scans and AI fixes. DeepSeek, OpenAI, Gemini and Claude receive the full contents of the files you scan or fix, with detected secrets masked. Ollama keeps everything on this machine."
+        },
+        "codered.aiModels": {
+          "type": "object",
+          "default": {},
+          "additionalProperties": false,
+          "properties": {
+            "deepseek": { "enum": ["deepseek-flash", "deepseek-v4-pro"] },
+            "openai": { "enum": ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"] },
+            "gemini": { "enum": ["gemini-4-carbon", "gemini-4-neon", "gemini-helium", "gemini-3.8-flash", "gemini-3.5-flash-lite"] },
+            "claude": { "enum": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"] }
+          },
+          "description": "Model to use for each AI provider. Leave a provider out to use its default model. Set the Ollama model with codered.ollamaModel."
         },
         "codered.apiKey": {
           "type": "string",
           "default": "",
-          "description": "API key for the selected AI provider (e.g. DeepSeek)",
+          "description": "DeepSeek API key",
           "deprecationMessage": "Run \"Codered: Set AI API Key\" instead. A key entered here is moved to secure storage on the next start."
         },
         "codered.aiScanConcurrency": {
