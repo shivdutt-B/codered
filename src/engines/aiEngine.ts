@@ -1,7 +1,14 @@
 import * as http from "http";
 import * as https from "https";
 import * as vscode from "vscode";
+import { ThreatSeverity } from "../core/types";
 import { removeEchoedOriginalLine } from "../utils/aiFix";
+import { REDACTED, SecretDetectionEngine } from "./secretDetection";
+
+const API_KEY_SECRET = "codered.apiKey";
+// Formats where a secret can appear without quotes.
+const CONFIG_FILE =
+  /(?:^|[\\/.])(?:env(?:\.[\w-]+)?|ya?ml|sh|bash|bat|ini|toml|properties|dockerfile)$/i;
 
 export interface AIFixAnalysis {
   explanation: string;
@@ -9,11 +16,50 @@ export interface AIFixAnalysis {
   originalLine: string;
 }
 
+export interface DeepScanFinding {
+  rule: string;
+  message: string;
+  severity: ThreatSeverity;
+  line: number;
+  startCol: number;
+  endCol: number;
+  match: string;
+}
+
 export class AIEngine {
   private static readonly OLLAMA_URL = "http://localhost:11434/api/generate";
   private static readonly DEEPSEEK_URL =
     "https://api.deepseek.com/chat/completions";
-  private static readonly DEEPSEEK_MODEL = "deepseek-chat";
+  private static readonly DEEPSEEK_MODEL = "deepseek-flash";
+  private static readonly secretEngine = new SecretDetectionEngine();
+  private static secrets?: vscode.SecretStorage;
+
+  public static useSecretStorage(secrets: vscode.SecretStorage): void {
+    this.secrets = secrets;
+  }
+
+  public static async setApiKey(apiKey: string): Promise<void> {
+    if (!this.secrets) throw new Error("Secret storage is not available.");
+    if (apiKey) await this.secrets.store(API_KEY_SECRET, apiKey);
+    else await this.secrets.delete(API_KEY_SECRET);
+  }
+
+  private static usesOllama(): boolean {
+    return (
+      vscode.workspace
+        .getConfiguration("codered")
+        .get<string>("aiProvider", "deepseek") === "ollama"
+    );
+  }
+
+  /** Masks detected secrets unless the model runs locally. */
+  private static prepareSource(content: string, fileName: string): string {
+    if (this.usesOllama()) return content;
+    return this.secretEngine.redact(
+      content,
+      CONFIG_FILE.test(fileName) ? "properties" : "",
+    );
+  }
 
   public static async analyzeVulnerability(
     ruleName: string,
@@ -30,6 +76,7 @@ export class AIEngine {
       );
     }
     const sourceLine = sourceLines[line];
+    const promptContent = this.prepareSource(fileContent, fileName);
     const prompt = `You are a senior application security engineer reviewing one finding in a real source file.
 
 Task: propose the smallest secure code change that fixes the finding. Use the complete file for context. Do not rewrite unrelated code, invent APIs, or change behavior that is not needed for the security fix.
@@ -56,16 +103,17 @@ Rules for replacement:
 - The replacement must be valid when inserted at the affected line. The application uses the source file itself as the authoritative original line, so you may redact originalLine when it contains sensitive data.
 - If the finding is a false positive, return the original line unchanged and explain why.
 - Never expose or reproduce a detected secret. Replace it with a secure configuration or secret-manager lookup.
+- ${REDACTED} marks a secret that was masked before sending. Never include that marker in replacement.
 
 <complete-file path="${fileName}">
-${fileContent}
+${promptContent}
 </complete-file>
 
 <affected-line>
-${sourceLine}
+${promptContent.split(/\r?\n/)[line]}
 </affected-line>`;
 
-    const response = await this.requestLLM(prompt, 120000);
+    const response = await this.requestLLM(prompt, 120000, true);
     const parsed = this.parseJsonObject(response);
     if (
       typeof parsed.explanation !== "string" ||
@@ -73,6 +121,12 @@ ${sourceLine}
     ) {
       throw new Error(
         "The AI model returned an incomplete fix. Expected explanation and replacement fields.",
+      );
+    }
+
+    if (parsed.replacement.includes(REDACTED)) {
+      throw new Error(
+        "The proposed fix contains a masked secret, so it cannot be applied. Move the secret out of this line by hand.",
       );
     }
 
@@ -86,27 +140,11 @@ ${sourceLine}
     };
   }
 
-  public static async generateFixCode(
-    ruleName: string,
-    message: string,
-    fileContent: string,
-    fileName: string,
-    line: number,
-  ): Promise<string> {
-    const result = await this.analyzeVulnerability(
-      ruleName,
-      message,
-      fileContent,
-      fileName,
-      line,
-    );
-    return result.replacement;
-  }
-
   public static async performDeepScan(
     fileContent: string,
     fileName: string,
-  ): Promise<any[]> {
+    signal?: AbortSignal,
+  ): Promise<DeepScanFinding[]> {
     const prompt = `You are a senior application security auditor. Analyze the complete source file below for actionable security vulnerabilities, insecure coding practices, and exploitable logic flaws.
 
 Return ONLY a valid JSON array. Do not return Markdown, commentary, or an object wrapping the array.
@@ -122,14 +160,15 @@ Each array item must contain exactly:
 }
 
 Line numbers are 0-indexed. Only report findings supported by the source. Do not report style preferences, missing comments, or vague possibilities. If there are no actionable findings, return [].
+${REDACTED} marks a hardcoded secret that was masked before sending. The secret scanner already reports those.
 
 <file path="${fileName}">
-${fileContent}
+${this.prepareSource(fileContent, fileName)}
 </file>`;
 
-    const response = await this.requestLLM(prompt, 180000);
-    const parsed = this.parseJsonValue(response);
-    if (!Array.isArray(parsed)) {
+    const response = await this.requestLLM(prompt, 180000, false, signal);
+    const parsed = this.unwrapArray(this.parseJsonValue(response));
+    if (!parsed) {
       throw new Error(
         "The AI model returned an invalid deep-scan result; expected a JSON array.",
       );
@@ -143,7 +182,7 @@ ${fileContent}
           typeof item.message === "string"
             ? item.message
             : "AI detected a potential issue.",
-        severity: typeof item.severity === "string" ? item.severity : "Medium",
+        severity: this.parseSeverity(item.severity),
         line: Number.isFinite(item.line)
           ? Math.max(0, Math.floor(item.line))
           : 0,
@@ -157,159 +196,135 @@ ${fileContent}
       }));
   }
 
+  /** Models sometimes wrap the array ({"findings": [...]}) or return a lone finding. */
+  private static unwrapArray(value: any): any[] | undefined {
+    if (Array.isArray(value)) return value;
+    if (!value || typeof value !== "object") return undefined;
+    const wrapped = Object.values(value).find(Array.isArray);
+    if (wrapped) return wrapped;
+    if (typeof value.rule === "string" || typeof value.message === "string")
+      return [value];
+    return Object.keys(value).length === 0 ? [] : undefined;
+  }
+
+  private static parseSeverity(value: unknown): ThreatSeverity {
+    const name = String(value).toLowerCase();
+    return (
+      Object.values(ThreatSeverity).find((s) => s.toLowerCase() === name) ??
+      ThreatSeverity.Medium
+    );
+  }
+
   private static async requestLLM(
     prompt: string,
     timeout: number,
+    expectObject: boolean,
+    signal?: AbortSignal,
   ): Promise<string> {
-    const config = vscode.workspace.getConfiguration("codered");
-    const provider = config.get<string>("aiProvider", "deepseek");
-    if (provider === "ollama") {
-      return this.requestOllama(
-        prompt,
-        timeout,
-        config.get<string>("ollamaModel", "gemma4:e2b"),
-      );
-    }
-
-    const apiKey = config.get<string>("apiKey", "");
-    if (!apiKey) {
-      throw new Error(
-        "No API key set. Add codered.apiKey in VS Code settings.",
-      );
-    }
-
-    const requestData = JSON.stringify({
-      model: this.DEEPSEEK_MODEL,
-      messages: [{ role: "user", content: prompt }],
-      stream: false,
-    });
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const fail = (error: string) => {
-        if (!settled) {
-          settled = true;
-          reject(new Error(error));
-        }
-      };
-
-      const req = https.request(
-        this.DEEPSEEK_URL,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Length": Buffer.byteLength(requestData),
-          },
-          timeout,
-        },
-        (res) => {
-          let data = "";
-          res.setEncoding("utf8");
-          res.on("data", (chunk) => (data += chunk));
-          res.on("end", () => {
-            if (res.statusCode !== 200) {
-              fail(
-                `DeepSeek API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
-              );
-              return;
-            }
-            try {
-              const payload = JSON.parse(data);
-              const content = payload.choices?.[0]?.message?.content;
-              if (typeof content !== "string") {
-                fail("DeepSeek returned no response text.");
-                return;
-              }
-              settled = true;
-              resolve(content);
-            } catch {
-              fail("Could not parse the response from DeepSeek.");
-            }
-          });
-        },
-      );
-
-      req.on("error", (error) =>
-        fail(`Could not connect to DeepSeek API. ${error.message}`),
-      );
-      req.on("timeout", () => {
-        req.destroy();
-        fail("DeepSeek API timed out. The model may be busy.");
-      });
-      req.write(requestData);
-      req.end();
-    });
-  }
-
-  private static requestOllama(
-    prompt: string,
-    timeout: number,
-    model: string,
-  ): Promise<string> {
-    const requestData = JSON.stringify({
-      model,
-      prompt,
-      stream: false,
-      format: "json",
-    });
-
-    return new Promise((resolve, reject) => {
-      let settled = false;
-      const fail = (error: string) => {
-        if (!settled) {
-          settled = true;
-          reject(new Error(error));
-        }
-      };
-
-      const req = http.request(
+    if (this.usesOllama()) {
+      const payload = await this.postJson(
+        "Ollama",
         this.OLLAMA_URL,
         {
+          model: vscode.workspace
+            .getConfiguration("codered")
+            .get<string>("ollamaModel", "gemma4:e2b"),
+          prompt,
+          stream: false,
+          // JSON mode pushes models towards an object, so leave it off when an array is expected.
+          ...(expectObject ? { format: "json" } : {}),
+        },
+        {},
+        timeout,
+        signal,
+      );
+      if (typeof payload?.response !== "string")
+        throw new Error("Ollama returned no response text.");
+      return payload.response;
+    }
+
+    const apiKey = await this.secrets?.get(API_KEY_SECRET);
+    if (!apiKey) {
+      throw new Error(
+        'No API key set. Run "Codered: Set AI API Key" from the command palette.',
+      );
+    }
+    const payload = await this.postJson(
+      "DeepSeek",
+      this.DEEPSEEK_URL,
+      {
+        model: this.DEEPSEEK_MODEL,
+        messages: [{ role: "user", content: prompt }],
+        stream: false,
+      },
+      { Authorization: `Bearer ${apiKey}` },
+      timeout,
+      signal,
+    );
+    const content = payload?.choices?.[0]?.message?.content;
+    if (typeof content !== "string")
+      throw new Error("DeepSeek returned no response text.");
+    return content;
+  }
+
+  private static postJson(
+    provider: string,
+    url: string,
+    body: unknown,
+    headers: Record<string, string>,
+    timeout: number,
+    signal?: AbortSignal,
+  ): Promise<any> {
+    const requestData = JSON.stringify(body);
+    return new Promise((resolve, reject) => {
+      const req = (url.startsWith("https:") ? https : http).request(
+        url,
+        {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             "Content-Length": Buffer.byteLength(requestData),
+            ...headers,
           },
           timeout,
+          signal,
         },
         (res) => {
           let data = "";
           res.setEncoding("utf8");
           res.on("data", (chunk) => (data += chunk));
+          res.on("error", reject);
           res.on("end", () => {
             if (res.statusCode !== 200) {
-              fail(
-                `Ollama API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
+              reject(
+                new Error(
+                  `${provider} API error: ${res.statusCode} ${res.statusMessage || ""}`.trim(),
+                ),
               );
               return;
             }
             try {
-              const payload = JSON.parse(data);
-              if (typeof payload.response !== "string") {
-                fail("Ollama returned no response text.");
-                return;
-              }
-              settled = true;
-              resolve(payload.response);
+              resolve(JSON.parse(data));
             } catch {
-              fail("Could not parse the response from Ollama.");
+              reject(
+                new Error(`Could not parse the response from ${provider}.`),
+              );
             }
           });
         },
       );
 
+      // Only the first rejection counts, so the timeout message wins over the error destroy() causes.
       req.on("error", (error) =>
-        fail(
-          `Could not connect to Ollama at localhost:11434. ${error.message}`,
-        ),
+        reject(new Error(`Could not connect to ${provider}. ${error.message}`)),
       );
       req.on("timeout", () => {
-        req.destroy();
-        fail(
-          "Ollama timed out. The model may still be loading or the file may be too large.",
+        reject(
+          new Error(
+            `${provider} timed out. The model may be busy or the file may be too large.`,
+          ),
         );
+        req.destroy();
       });
       req.write(requestData);
       req.end();

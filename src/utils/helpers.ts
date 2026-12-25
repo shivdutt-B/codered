@@ -1,70 +1,31 @@
-import * as vscode from 'vscode';
-import { ThreatSeverity } from '../core/types';
+const C_LIKE_LANGUAGES = new Set([
+  'javascript', 'typescript', 'javascriptreact', 'typescriptreact', 'java', 'c', 'cpp', 'csharp',
+  'go', 'rust', 'swift', 'kotlin', 'dart', 'scala', 'css', 'scss', 'less', 'json', 'jsonc'
+]);
 
-export function debounce<T extends (...args: any[]) => any>(func: T, wait: number): T {
-  let timeout: NodeJS.Timeout | null = null;
-  return function(this: any, ...args: any[]) {
-    const context = this;
-    if (timeout) {
-      clearTimeout(timeout);
+/**
+ * Marks which lines contain nothing but comments.
+ * ponytail: line-based, so only blocks that open at the start of a line are tracked. Use a tokenizer if that falls short.
+ */
+export function findCommentLines(lines: string[], languageId: string): boolean[] {
+  // '#' starts a directive in C and a private field in JS, not a comment.
+  const hashComments = !C_LIKE_LANGUAGES.has(languageId);
+  let blockEnd: string | null = null;
+
+  return lines.map(line => {
+    let rest = line.trim();
+    if (!blockEnd) {
+      if (rest.startsWith('//') || (hashComments && rest.startsWith('#')) || rest === '*' || rest.startsWith('* ')) return true;
+      if (rest.startsWith('/*')) blockEnd = '*/';
+      else if (rest.startsWith('<!--')) blockEnd = '-->';
+      else return false;
+      rest = rest.slice(2);
     }
-    timeout = setTimeout(() => {
-      func.apply(context, args);
-    }, wait);
-  } as T;
-}
 
-export function isCommentLine(line: string, languageId: string): boolean {
-  const trimmed = line.trim();
-  switch (languageId) {
-    case 'javascript':
-    case 'typescript':
-    case 'javascriptreact':
-    case 'typescriptreact':
-    case 'java':
-    case 'c':
-    case 'cpp':
-    case 'csharp':
-      return trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*');
-    case 'python':
-    case 'ruby':
-    case 'shellscript':
-      return trimmed.startsWith('#');
-    case 'html':
-    case 'xml':
-      return trimmed.startsWith('<!--');
-    default:
-      return false;
-  }
-}
-
-export function getLanguageFromId(languageId: string): string {
-  const map: Record<string, string> = {
-    'javascript': 'JavaScript',
-    'typescript': 'TypeScript',
-    'python': 'Python',
-    'java': 'Java',
-    'ruby': 'Ruby',
-    'go': 'Go'
-  };
-  return map[languageId] || languageId;
-}
-
-export function severityToDiagnosticSeverity(severity: ThreatSeverity): vscode.DiagnosticSeverity {
-  switch (severity) {
-    case ThreatSeverity.Critical:
-    case ThreatSeverity.High:
-      return vscode.DiagnosticSeverity.Error;
-    case ThreatSeverity.Medium:
-      return vscode.DiagnosticSeverity.Warning;
-    case ThreatSeverity.Low:
-    case ThreatSeverity.Info:
-    default:
-      return vscode.DiagnosticSeverity.Information;
-  }
-}
-
-export function formatCweLink(cweId: string): string {
-  const idStr = cweId.replace(/^CWE-/, '');
-  return `[${cweId}](https://cwe.mitre.org/data/definitions/${idStr}.html)`;
+    const end = rest.indexOf(blockEnd);
+    if (end < 0) return true;
+    rest = rest.slice(end + blockEnd.length).trim();
+    blockEnd = null;
+    return rest === '' || rest.startsWith('//');
+  });
 }

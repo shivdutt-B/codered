@@ -19,4 +19,4 @@ and URLs are synthetic.
 2. Run `Codered: Scan Entire Workspace` from the command palette.
 3. Open a file and run `Codered: Scan Current File for Threats` (Cmd+Shift+T).
 4. Run `Codered: Scan Dependencies for Vulnerabilities`.
-5. Open the dashboard for AI deep scan (uses DeepSeek by default — set `codered.apiKey` in VS Code settings, or switch `codered.aiProvider` to `ollama` for a local model).
+5. Open the dashboard for AI deep scan (uses DeepSeek by default — run `Codered: Set AI API Key`, or switch `codered.aiProvider` to `ollama` for a local model).

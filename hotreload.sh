@@ -4,7 +4,16 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-CODE="/Users/shivdtt/Downloads/Visual Studio Code 22.20.14.app/Contents/Resources/app/bin/code"
+# Use $CODE if set, then `code` on PATH, then wherever macOS has VS Code installed.
+CODE="${CODE:-$(command -v code || true)}"
+if [ -z "$CODE" ] && command -v mdfind >/dev/null; then
+  APP="$(mdfind "kMDItemCFBundleIdentifier == 'com.microsoft.VSCode'" | sed -n 1p)"
+  [ -n "$APP" ] && CODE="$APP/Contents/Resources/app/bin/code"
+fi
+if [ ! -x "$CODE" ]; then
+  echo "VS Code not found. Set CODE=/path/to/code and try again." >&2
+  exit 1
+fi
 
 echo "== Codered dev hot-reload =="
 echo "1. Starting webpack watch (first build takes a few seconds)..."

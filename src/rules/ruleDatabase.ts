@@ -1,75 +1,72 @@
+import * as vscode from 'vscode';
 import { SecurityRule, ThreatSeverity, ThreatCategory } from '../core/types';
-import * as https from 'https';
+
+export const CUSTOM_RULES_FILE = '.codered.json';
+
+/** Fills in defaults for a user-written rule, or returns null if it has no usable pattern. */
+export function normalizeCustomRule(rule: any, index: number): SecurityRule | null {
+  if (!rule || typeof rule.pattern !== 'string' || !rule.pattern) return null;
+  try {
+    new RegExp(rule.pattern, 'i');
+  } catch {
+    console.warn(`Codered: ignoring custom rule ${index + 1}, invalid pattern: ${rule.pattern}`);
+    return null;
+  }
+
+  const languages = (Array.isArray(rule.languages) ? rule.languages : [rule.languages])
+    .filter((language: unknown): language is string => typeof language === 'string' && language !== '');
+  const name = typeof rule.name === 'string' && rule.name ? rule.name : 'Unnamed Rule';
+  return {
+    id: typeof rule.id === 'string' && rule.id ? rule.id : `custom-${index}`,
+    name: `[Custom] ${name}`,
+    description: typeof rule.description === 'string' && rule.description ? rule.description : name,
+    severity: Object.values(ThreatSeverity).includes(rule.severity) ? rule.severity : ThreatSeverity.Medium,
+    category: Object.values(ThreatCategory).includes(rule.category) ? rule.category : ThreatCategory.Configuration,
+    languages: languages.length > 0 ? languages : ['all'],
+    pattern: rule.pattern,
+    cweId: typeof rule.cweId === 'string' ? rule.cweId : undefined,
+    owaspCategory: typeof rule.owaspCategory === 'string' ? rule.owaspCategory : undefined,
+    fixSuggestion: typeof rule.fixSuggestion === 'string' ? rule.fixSuggestion : undefined
+  };
+}
 
 export class RuleDatabase {
   private rules: SecurityRule[];
+  private customRules: SecurityRule[] = [];
   
   constructor() {
     this.rules = this.initializeRules();
   }
   
-  initialize(): void {
-    this.rules = this.initializeRules();
-  }
-
-  public async loadCustomWorkspaceRules(workspaceUri: string): Promise<void> {
+  public async loadCustomWorkspaceRules(folder: vscode.Uri): Promise<void> {
+    const uri = vscode.Uri.joinPath(folder, CUSTOM_RULES_FILE);
+    let text: string;
     try {
-      const vscode = require('vscode');
-      const uri = vscode.Uri.joinPath(vscode.Uri.parse(workspaceUri), '.codered.json');
-      const data = await vscode.workspace.fs.readFile(uri);
-      const jsonStr = Buffer.from(data).toString('utf8');
-      const customRules = JSON.parse(jsonStr);
-      
-      if (Array.isArray(customRules)) {
-        const formatted = customRules.map((r: any) => ({
-          ...r,
-          id: r.id || `custom-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
-          category: r.category || ThreatCategory.Configuration,
-          name: `[Custom] ${r.name || 'Unnamed Rule'}`
-        }));
-        
-        this.rules = this.rules.filter(r => !r.name.startsWith('[Custom]'));
-        this.rules = [...this.rules, ...formatted];
-      }
+      text = Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8');
+    } catch {
+      this.customRules = [];
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(text);
+      this.customRules = Array.isArray(parsed)
+        ? parsed.map(normalizeCustomRule).filter((rule): rule is SecurityRule => rule !== null)
+        : [];
     } catch (e) {
+      // Usually a half-typed edit, so keep the last good rules.
+      console.warn(`Codered: could not parse ${CUSTOM_RULES_FILE}:`, e);
     }
   }
 
-  public async fetchDynamicRules(url: string): Promise<boolean> {
-    return new Promise((resolve) => {
-      https.get(url, (res) => {
-        let data = '';
-        res.on('data', (chunk) => data += chunk);
-        res.on('end', () => {
-          try {
-            const remoteRules = JSON.parse(data);
-            if (Array.isArray(remoteRules)) {
-              this.rules = [...this.rules, ...remoteRules];
-              resolve(true);
-            }
-          } catch (e) {
-            resolve(false);
-          }
-        });
-      }).on('error', () => resolve(false));
-    });
-  }
-  
   getRulesForLanguage(languageId: string): SecurityRule[] {
-    return this.rules.filter(rule => 
-      rule.languages.includes('all') || 
-      rule.languages.includes(languageId)
+    // javascriptreact/typescriptreact files also get the plain JS/TS rules.
+    const baseLanguage = languageId.replace(/react$/, '');
+    return [...this.rules, ...this.customRules].filter(rule =>
+      rule.languages.some(language => language === 'all' || language === languageId || language === baseLanguage)
     );
   }
-  
-  getAllRules(): SecurityRule[] {
-    return this.rules;
-  }
-  
-  getRuleById(id: string): SecurityRule | undefined {
-    return this.rules.find(rule => rule.id === id);
-  }
-  
+
   private initializeRules(): SecurityRule[] {
     return [
       {
@@ -79,11 +76,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.Critical,
         category: ThreatCategory.Vulnerability,
         languages: ['javascript', 'typescript', 'javascriptreact', 'typescriptreact'],
-        pattern: 'query\\s*\\(.*[`\'"]\\s*SELECT.*\\+|query\\s*\\(.*\\$\\{',
+        pattern: '\\b(?:query|execute)\\s*\\(.*[`\'"]\\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|TRUNCATE|WITH)\\b.*\\+|query\\s*\\(.*\\$\\{',
         cweId: 'CWE-89',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use parameterized queries or prepared statements.',
-        fix: { title: 'Use parameterized query', description: 'Replace string concatenation with parameterized query placeholder', replacement: 'db.query("SELECT * FROM users WHERE id = ?", [userInput]);' }
+        fix: { title: 'Use parameterized query', description: 'Replace string concatenation with parameterized query placeholder' }
       },
       {
         id: 'sql-inj-py',
@@ -92,11 +89,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.Critical,
         category: ThreatCategory.Vulnerability,
         languages: ['python'],
-        pattern: 'execute\\s*\\(\\s*f[\'"].*SELECT|cursor\\.execute\\s*\\(.*%\\s*\\(',
+        pattern: 'execute\\s*\\(\\s*f[\'"].*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|TRUNCATE|WITH)\\b|execute\\s*\\(\\s*([\'"]).*\\1\\s*[+%]',
         cweId: 'CWE-89',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use parameterized queries with parameterized binding.',
-        fix: { title: 'Use parameterized query', description: 'Use %s placeholders with tuple parameters', replacement: 'cursor.execute("SELECT * FROM users WHERE id = %s", (user_input,))' }
+        fix: { title: 'Use parameterized query', description: 'Use %s placeholders with tuple parameters' }
       },
       {
         id: 'sql-inj-java',
@@ -105,11 +102,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.Critical,
         category: ThreatCategory.Vulnerability,
         languages: ['java'],
-        pattern: 'Statement.*execute.*\\+.*[\'"]|createQuery.*\\+',
+        pattern: '\\.(?:execute(?:Query|Update)?|prepareStatement)\\s*\\([^;]*"\\s*(?:SELECT|INSERT|UPDATE|DELETE|REPLACE|DROP|ALTER|CREATE|TRUNCATE|WITH)\\b[^;]*\\+|create(?:Native)?Query.*\\+',
         cweId: 'CWE-89',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use PreparedStatement instead of Statement with string concatenation.',
-        fix: { title: 'Use PreparedStatement', description: 'Replace Statement with PreparedStatement', replacement: 'PreparedStatement ps = conn.prepareStatement("SELECT * FROM users WHERE id = ?"); ps.setString(1, userInput);' }
+        fix: { title: 'Use PreparedStatement', description: 'Replace Statement with PreparedStatement' }
       },
       {
         id: 'sql-inj-go',
@@ -118,7 +115,7 @@ export class RuleDatabase {
         severity: ThreatSeverity.Critical,
         category: ThreatCategory.Vulnerability,
         languages: ['go'],
-        pattern: 'db\\.Query\\s*\\(.*fmt\\.Sprintf.*SELECT|db\\.Exec\\s*\\(.*\\+',
+        pattern: 'db\\.(?:Query|QueryRow|Exec)(?:Context)?\\s*\\(.*(?:fmt\\.Sprintf|"\\s*\\+)',
         cweId: 'CWE-89',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use parameterized queries with placeholders.'
@@ -143,11 +140,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.High,
         category: ThreatCategory.Vulnerability,
         languages: ['javascript', 'typescript', 'javascriptreact', 'typescriptreact'],
-        pattern: '\\.innerHTML\\s*=',
+        pattern: '\\.innerHTML\\s*(\\+?=)(?!=)',
         cweId: 'CWE-79',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use textContent or securely sanitize input before assignment.',
-        fix: { title: 'Use textContent instead', description: 'Replace innerHTML with textContent to prevent XSS', replacement: 'element.textContent = sanitizedInput;' }
+        fix: { title: 'Use textContent instead', description: 'Replace innerHTML with textContent to prevent XSS', replacement: '.textContent $1' }
       },
       {
         id: 'xss-dangerouslysetinnerhtml',
@@ -181,11 +178,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.Critical,
         category: ThreatCategory.Vulnerability,
         languages: ['javascript', 'typescript'],
-        pattern: 'exec\\s*\\(.*\\+|exec\\s*\\(.*\\$\\{',
+        pattern: '(?:(?:child_process|childProcess|cp)[\'"]?\\)?\\.|(?<![\\w.]))exec(?:Sync)?\\s*\\(.*(?:\\+|\\$\\{)',
         cweId: 'CWE-78',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use child_process.execFile or spawn with array of arguments instead of string.',
-        fix: { title: 'Use execFile with args array', description: 'Avoid shell interpretation by using execFile', replacement: 'const { execFile } = require("child_process"); execFile(cmd, args, callback);' }
+        fix: { title: 'Use execFile with args array', description: 'Avoid shell interpretation by using execFile' }
       },
       {
         id: 'cmd-inj-py',
@@ -198,7 +195,7 @@ export class RuleDatabase {
         cweId: 'CWE-78',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Use subprocess.run with a list of arguments and shell=False.',
-        fix: { title: 'Use subprocess with list args', description: 'Pass arguments as a list with shell=False', replacement: 'subprocess.run(["cmd", arg1, arg2], shell=False, check=True)' }
+        fix: { title: 'Use subprocess with list args', description: 'Pass arguments as a list with shell=False' }
       },
       {
         id: 'cmd-inj-java',
@@ -300,7 +297,7 @@ export class RuleDatabase {
         cweId: 'CWE-95',
         owaspCategory: 'A03:2021-Injection',
         fixSuggestion: 'Avoid eval(), use safe alternatives like JSON.parse().',
-        fix: { title: 'Replace eval with JSON.parse', description: 'Use JSON.parse for data or Function constructor for expressions', replacement: 'const result = JSON.parse(userInput);' }
+        fix: { title: 'Replace eval with JSON.parse', description: 'Use JSON.parse for data. There is no safe drop-in replacement for evaluating arbitrary expressions.' }
       },
       {
         id: 'eval-exec-py',
@@ -334,11 +331,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.High,
         category: ThreatCategory.Vulnerability,
         languages: ['javascript', 'typescript'],
-        pattern: 'createHash\\s*\\(\\s*[\'"](?:md5|sha1)[\'"\\)]',
+        pattern: 'createHash\\s*\\(\\s*([\'"])(?:md5|sha1)\\1',
         cweId: 'CWE-327',
         owaspCategory: 'A02:2021-Cryptographic Failures',
         fixSuggestion: 'Use SHA-256 or stronger algorithms.',
-        fix: { title: 'Use SHA-256', description: 'Replace MD5/SHA1 with SHA-256', replacement: 'const hash = crypto.createHash("sha256").update(data).digest("hex");' }
+        fix: { title: 'Use SHA-256', description: 'Replace MD5/SHA1 with SHA-256', replacement: 'createHash($1sha256$1' }
       },
       {
         id: 'weak-crypto-py',
@@ -360,11 +357,11 @@ export class RuleDatabase {
         severity: ThreatSeverity.Medium,
         category: ThreatCategory.Configuration,
         languages: ['all'],
-        pattern: '[\'"]http:\\/\\/(?!localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0)',
+        pattern: '(?<!xmlns(?::[\\w.-]+)?=)([\'"])http:\\/\\/(?!localhost|127\\.0\\.0\\.1|0\\.0\\.0\\.0|www\\.w3\\.org|schemas\\.|json-schema\\.org|xmlns\\.|java\\.sun\\.com|maven\\.apache\\.org)',
         cweId: 'CWE-319',
         owaspCategory: 'A02:2021-Cryptographic Failures',
         fixSuggestion: 'Replace http:// with https://',
-        fix: { title: 'Use HTTPS', description: 'Replace http:// with https:// in the URL', replacement: '"https://"' }
+        fix: { title: 'Use HTTPS', description: 'Replace http:// with https:// in the URL', replacement: '$1https://' }
       },
       {
         id: 'hardcoded-ip',

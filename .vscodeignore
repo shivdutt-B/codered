@@ -17,3 +17,5 @@ out/**
 *.tex
 sample-project/**
 .vscode/**
+.eslintrc.json
+hotreload.sh

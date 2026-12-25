@@ -49,6 +49,10 @@
       {
         "command": "codered.scanDependencies",
         "title": "Codered: Scan Dependencies for Vulnerabilities"
+      },
+      {
+        "command": "codered.setApiKey",
+        "title": "Codered: Set AI API Key"
       }
     ],
     "configuration": {
@@ -57,7 +61,7 @@
         "codered.enableRealTimeScan": {
           "type": "boolean",
           "default": true,
-          "description": "Enable real-time scanning of files as they are edited"
+          "description": "Scan files as they are edited. Files are always scanned on save."
         },
         "codered.secretDetection.enabled": {
           "type": "boolean",
@@ -108,12 +112,13 @@
             "ollama"
           ],
           "default": "deepseek",
-          "description": "AI provider for deep scans and AI fixes"
+          "description": "AI provider for deep scans and AI fixes. DeepSeek receives the full contents of the files you scan or fix, with detected secrets masked. Ollama keeps everything on this machine."
         },
         "codered.apiKey": {
           "type": "string",
           "default": "",
-          "description": "API key for the selected AI provider (e.g. DeepSeek)"
+          "description": "API key for the selected AI provider (e.g. DeepSeek)",
+          "deprecationMessage": "Run \"Codered: Set AI API Key\" instead. A key entered here is moved to secure storage on the next start."
         },
         "codered.aiScanConcurrency": {
           "type": "number",
@@ -134,6 +139,7 @@
       "explorer/context": [
         {
           "command": "codered.scanFile",
+          "when": "!explorerResourceIsFolder",
           "group": "codered"
         }
       ]
@@ -151,11 +157,10 @@
     "compile": "webpack",
     "watch": "webpack --watch",
     "package": "webpack --mode production --devtool hidden-source-map",
-    "lint": "eslint src --ext ts",
-    "test": "node ./dist/test/runTest.js"
+    "lint": "eslint src --ext ts,tsx",
+    "test": "tsc -p . --outDir out && node --test out/test/*.test.js"
   },
   "devDependencies": {
-    "@types/mocha": "^10.0.6",
     "@types/node": "^18.x",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
@@ -163,11 +168,8 @@
     "@types/vscode": "^1.85.0",
     "@typescript-eslint/eslint-plugin": "^6.20.0",
     "@typescript-eslint/parser": "^6.20.0",
-    "@vscode/test-electron": "^2.3.9",
     "css-loader": "^7.1.5",
     "eslint": "^8.56.0",
-    "glob": "^10.3.10",
-    "mocha": "^10.2.0",
     "semver": "^7.5.4",
     "style-loader": "^4.0.0",
     "ts-loader": "^9.5.1",
@@ -176,7 +178,6 @@
     "webpack-cli": "^5.1.4"
   },
   "dependencies": {
-    "node-fetch": "^2.7.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "semver": "^7.5.4"

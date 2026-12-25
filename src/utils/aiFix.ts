@@ -48,6 +48,10 @@ export function createSafeLineReplacement(
     return currentIndent + sourceLine.slice(commonIndent).trimEnd();
   }).join('\n');
 
+  if (text === currentLine.trimEnd()) {
+    throw new Error('The proposed fix is identical to the current code, so there is nothing to apply. The finding may be a false positive.');
+  }
+
   const declarationPattern = /^(?:async\s+)?(?:def|class|function)\b/;
   const currentLineIsDeclaration = declarationPattern.test(currentLine.trim());
   if (!currentLineIsDeclaration && lines.some(sourceLine => declarationPattern.test(sourceLine.trim()))) {

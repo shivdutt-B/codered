@@ -1,3 +1,4 @@
+import * as crypto from "crypto";
 import * as vscode from "vscode";
 import {
   ThreatFinding,
@@ -11,7 +12,12 @@ import {
   ThreatIntelItem,
 } from "../engines/dynamicIntelEngine";
 import { AIEngine, AIFixAnalysis } from "../engines/aiEngine";
+import {
+  CUSTOM_RULES_FILE,
+  normalizeCustomRule,
+} from "../rules/ruleDatabase";
 import { createSafeLineReplacement } from "../utils/aiFix";
+import { buildHtmlReport, countBy } from "../utils/report";
 import {
   CODE_FILE_EXCLUDE_GLOB,
   CODE_FILE_GLOB,
@@ -45,19 +51,25 @@ export interface DeepScanProgress {
 export class DashboardPanel {
   public static currentPanel: DashboardPanel | undefined;
   public static readonly viewType = "coderedDashboard";
-  private static persistedFindings: ThreatFinding[] = [];
-  private static persistedFilesScanned = 0;
-  private static persistedDependencies: DependencyVulnerability[] = [];
+  // The single store for scan results. It outlives the panel, and editor UI follows it through the event.
+  private static findings: ThreatFinding[] = [];
+  private static dependencies: DependencyVulnerability[] = [];
+  private static readonly scannedFiles = new Set<string>();
+  private static scanTimestamp = "";
+  private static readonly findingsChanged = new vscode.EventEmitter<void>();
+  public static readonly onDidChangeFindings =
+    DashboardPanel.findingsChanged.event;
   private readonly panel: vscode.WebviewPanel;
   private disposables: vscode.Disposable[] = [];
-  private data: DashboardData;
+  private threatIntel: ThreatIntelItem[] = [];
+  private lastEditorUri?: vscode.Uri;
+  private disposed = false;
   private deepScanRunning = false;
   private deepScanCancellation?: vscode.CancellationTokenSource;
 
   public static createOrShow(extensionUri: vscode.Uri): DashboardPanel {
-    const column = vscode.window.activeTextEditor
-      ? vscode.window.activeTextEditor.viewColumn
-      : undefined;
+    const editor = vscode.window.activeTextEditor;
+    const column = editor?.viewColumn;
 
     if (DashboardPanel.currentPanel) {
       DashboardPanel.currentPanel.panel.reveal(column);
@@ -79,6 +91,7 @@ export class DashboardPanel {
     );
 
     DashboardPanel.currentPanel = new DashboardPanel(panel, extensionUri);
+    DashboardPanel.currentPanel.lastEditorUri = editor?.document.uri;
     return DashboardPanel.currentPanel;
   }
 
@@ -87,18 +100,16 @@ export class DashboardPanel {
     private extensionUri: vscode.Uri,
   ) {
     this.panel = panel;
-    this.data = {
-      totalThreats: 0,
-      bySeverity: {},
-      byCategory: {},
-      findings: DashboardPanel.persistedFindings.slice(),
-      dependencies: DashboardPanel.persistedDependencies.slice(),
-      scanTimestamp: new Date().toISOString(),
-      filesScanned: DashboardPanel.persistedFilesScanned,
-      threatIntel: [],
-    };
+    this.panel.webview.html = this.getWebviewContent();
 
-    this.update();
+    // Focusing the dashboard clears activeTextEditor, so remember the last one for "Scan Active File".
+    vscode.window.onDidChangeActiveTextEditor(
+      (editor) => {
+        if (editor) this.lastEditorUri = editor.document.uri;
+      },
+      null,
+      this.disposables,
+    );
 
     this.panel.onDidDispose(() => this.dispose(), null, this.disposables);
 
@@ -135,13 +146,23 @@ export class DashboardPanel {
           case "cancelDeepScan":
             this.deepScanCancellation?.cancel();
             return;
-          case "showInfo":
-            vscode.window.showInformationMessage(message.text);
-            return;
           case "addCustomRule":
             this.addCustomRule(message.rule);
             return;
+          case "openCustomRules":
+            this.openCustomRules();
+            return;
+          case "setApiKey":
+            vscode.commands.executeCommand("codered.setApiKey");
+            return;
+          case "scanDependencies":
+            vscode.commands.executeCommand("codered.scanDependencies");
+            return;
           case "requestWorkspaceFiles":
+            this.sendWorkspaceFiles();
+            return;
+          case "ready":
+            this.refreshData();
             this.sendWorkspaceFiles();
             return;
         }
@@ -151,7 +172,6 @@ export class DashboardPanel {
     );
 
     this.fetchIntel();
-    setTimeout(() => this.sendWorkspaceFiles(), 200);
   }
 
   private async sendWorkspaceFiles(): Promise<void> {
@@ -164,45 +184,76 @@ export class DashboardPanel {
         ? `.${uri.fsPath.split(".").pop()!.toLowerCase()}`
         : "",
     }));
-    this.panel.webview.postMessage({
+    this.post({
       command: "workspaceFiles",
       files: workspaceFiles,
     });
   }
 
   private async fetchIntel() {
-    this.data.threatIntel = await DynamicIntelEngine.getLatestIntel();
-    this.updateDataView();
+    this.threatIntel = await DynamicIntelEngine.getLatestIntel();
+    this.refreshData();
+  }
+
+  private customRulesUri(): vscode.Uri | undefined {
+    const folder = vscode.workspace.workspaceFolders?.[0];
+    if (!folder) {
+      vscode.window.showErrorMessage(
+        "Open a workspace folder to use custom rules.",
+      );
+      return undefined;
+    }
+    return vscode.Uri.joinPath(folder.uri, CUSTOM_RULES_FILE);
   }
 
   private async addCustomRule(rule: any) {
-    if (!vscode.workspace.workspaceFolders) {
+    const uri = this.customRulesUri();
+    if (!uri) return;
+    if (!rule?.name?.trim() || !normalizeCustomRule(rule, 0)) {
       vscode.window.showErrorMessage(
-        "No workspace folder found to save custom rules.",
+        "Custom rule not saved: it needs a name and a valid regular expression.",
       );
       return;
     }
-    const uri = vscode.Uri.joinPath(
-      vscode.workspace.workspaceFolders[0].uri,
-      ".codered.json",
-    );
-    let rules = [];
+
+    let rules: unknown = [];
     try {
       const data = await vscode.workspace.fs.readFile(uri);
       rules = JSON.parse(Buffer.from(data).toString("utf8"));
-      if (!Array.isArray(rules)) rules = [];
-    } catch (e) {}
+    } catch (e) {
+      // Only a missing file may be created. Anything else would overwrite the user's rules.
+      if (!(e instanceof vscode.FileSystemError && e.code === "FileNotFound"))
+        rules = undefined;
+    }
+    if (!Array.isArray(rules)) {
+      vscode.window.showErrorMessage(
+        `Custom rule not saved: ${CUSTOM_RULES_FILE} could not be read as a JSON array. Fix the file first.`,
+      );
+      return;
+    }
 
     rules.push(rule);
-
     await vscode.workspace.fs.writeFile(
       uri,
       Buffer.from(JSON.stringify(rules, null, 2), "utf8"),
     );
+    this.post({ command: "customRuleSaved" });
     vscode.window.showInformationMessage(
-      "Custom rule added successfully. Re-scanning workspace...",
+      "Custom rule added. Re-scanning workspace...",
     );
     vscode.commands.executeCommand("codered.scanWorkspace");
+  }
+
+  private async openCustomRules() {
+    const uri = this.customRulesUri();
+    if (!uri) return;
+    try {
+      await vscode.window.showTextDocument(uri);
+    } catch {
+      vscode.window.showInformationMessage(
+        `There is no ${CUSTOM_RULES_FILE} yet. Add a rule to create it.`,
+      );
+    }
   }
 
   private async applyFix(
@@ -223,10 +274,11 @@ export class DashboardPanel {
         originalLine,
       );
       edit.replace(doc.uri, safeReplacement.range, safeReplacement.text);
-      await vscode.workspace.applyEdit(edit);
+      if (!(await vscode.workspace.applyEdit(edit)))
+        throw new Error("VS Code rejected the edit.");
       await doc.save();
 
-      this.removeFinding(findingId, file);
+      DashboardPanel.removeFinding(findingId);
 
       vscode.window.showInformationMessage(
         "Codered: Applied security fix automatically.",
@@ -247,69 +299,10 @@ export class DashboardPanel {
     });
 
     if (uri) {
-      const { findings, bySeverity, totalThreats, scanTimestamp } = this.data;
-
-      const rows = findings
-        .map((f) => {
-          const s = (f.severity || "info").toLowerCase();
-          return `<tr>
-          <td><span class="badge ${s}">${f.severity}</span></td>
-          <td><strong>${f.rule}</strong><br><small>${f.cweId || "N/A"}</small></td>
-          <td>${f.file}:${f.line + 1}</td>
-          <td>${f.message}</td>
-        </tr>`;
-        })
-        .join("");
-
-      const htmlContent = `<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Codered Security Report</title>
-  <style>
-    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; padding: 40px; color: #333; }
-    h1 { color: #0e639c; border-bottom: 2px solid #0e639c; padding-bottom: 10px; }
-    .stats { display: flex; gap: 20px; margin: 20px 0; }
-    .stat-box { padding: 15px; border: 1px solid #ddd; border-radius: 8px; flex: 1; text-align: center; }
-    .stat-box h3 { margin: 0; font-size: 14px; color: #666; text-transform: uppercase; }
-    .stat-box .val { font-size: 28px; font-weight: bold; margin-top: 10px; }
-    .crit { color: #ff4444; } .high { color: #ff8800; } .med { color: #ffaa00; } .low { color: #44bb44; }
-    table { width: 100%; border-collapse: collapse; margin-top: 30px; font-size: 13px; }
-    th, td { padding: 12px; border: 1px solid #ddd; text-align: left; }
-    th { background-color: #f5f5f5; font-weight: bold; }
-    .badge { padding: 4px 8px; border-radius: 12px; color: white; font-weight: bold; font-size: 11px; text-transform: uppercase; }
-    .badge.critical { background: #ff4444; } .badge.high { background: #ff8800; }
-    .badge.medium { background: #ffaa00; } .badge.low { background: #44bb44; }
-    .badge.info { background: #4488ff; }
-  </style>
-</head>
-<body>
-  <h1>🛡️ Codered Compliance & Security Report</h1>
-  <p><strong>Generated on:</strong> ${scanTimestamp}</p>
-  
-  <div class="stats">
-    <div class="stat-box"><h3>Total Threats xxx</h3><div class="val">${totalThreats}</div></div>
-    <div class="stat-box"><h3>Critical</h3><div class="val crit">${bySeverity["critical"] || 0}</div></div>
-    <div class="stat-box"><h3>High</h3><div class="val high">${bySeverity["high"] || 0}</div></div>
-    <div class="stat-box"><h3>Medium</h3><div class="val med">${bySeverity["medium"] || 0}</div></div>
-  </div>
-
-  <h2>Findings Detail</h2>
-  <table>
-    <thead>
-      <tr><th>Severity</th><th>Vulnerability</th><th>File : Line</th><th>Description</th></tr>
-    </thead>
-    <tbody>
-      ${rows}
-    </tbody>
-  </table>
-  
-  <footer style="margin-top: 40px; font-size: 11px; text-align: center; color: #888;">
-    Generated by Codered VS Code Extension
-  </footer>
-</body>
-</html>`;
-
+      const htmlContent = buildHtmlReport(
+        DashboardPanel.findings,
+        new Date().toLocaleString(),
+      );
       await vscode.workspace.fs.writeFile(
         uri,
         Buffer.from(htmlContent, "utf8"),
@@ -334,7 +327,7 @@ export class DashboardPanel {
 
   private async askAI(finding: ThreatFinding, refinement?: string) {
     try {
-      this.panel.webview.postMessage({
+      this.post({
         command: "aiLoading",
         findingId: finding.id,
       });
@@ -354,7 +347,7 @@ export class DashboardPanel {
         refinement,
       );
 
-      this.panel.webview.postMessage({
+      this.post({
         command: "aiResponse",
         findingId: finding.id,
         response: response,
@@ -362,7 +355,7 @@ export class DashboardPanel {
     } catch (e) {
       const errorMessage = e instanceof Error ? e.message : String(e);
       vscode.window.showErrorMessage(`AI Error: ${errorMessage}`);
-      this.panel.webview.postMessage({
+      this.post({
         command: "aiError",
         findingId: finding.id,
         error: errorMessage,
@@ -410,7 +403,7 @@ export class DashboardPanel {
     selectedPaths?: unknown,
   ) {
     if (this.deepScanRunning) {
-      this.panel.webview.postMessage({
+      this.post({
         command: "deepScanProgress",
         progress: {
           status: "running",
@@ -424,8 +417,10 @@ export class DashboardPanel {
     this.deepScanCancellation = new vscode.CancellationTokenSource();
     try {
       let filesToScan: vscode.Uri[] = [];
-      if (scope === "file" && vscode.window.activeTextEditor) {
-        filesToScan.push(vscode.window.activeTextEditor.document.uri);
+      if (scope === "file") {
+        const uri =
+          vscode.window.activeTextEditor?.document.uri ?? this.lastEditorUri;
+        if (uri?.scheme === "file") filesToScan.push(uri);
       } else if (scope === "openFiles") {
         filesToScan = this.getOpenEditorUris();
       } else if (scope === "workspace") {
@@ -433,12 +428,12 @@ export class DashboardPanel {
       } else if (scope === "selected") {
         const allowedFiles = await this.getWorkspaceCodeFiles();
         const allowedByKey = new Map(
-          allowedFiles.map((uri) => [this.fileKey(uri.fsPath), uri]),
+          allowedFiles.map((uri) => [fileKey(uri.fsPath), uri]),
         );
         if (Array.isArray(selectedPaths)) {
           for (const selectedPath of selectedPaths) {
             if (typeof selectedPath !== "string") continue;
-            const uri = allowedByKey.get(this.fileKey(selectedPath));
+            const uri = allowedByKey.get(fileKey(selectedPath));
             if (uri) filesToScan.push(uri);
           }
         }
@@ -459,11 +454,8 @@ export class DashboardPanel {
         return;
       }
 
-      const existingFindings = this.data.findings.slice();
-      const replacedAIFiles = new Set<string>();
-      let newFindings: ThreatFinding[] = [];
+      let newFindings = 0;
       let errors = 0;
-      this.updateFindings(existingFindings, 0);
       const processingFiles: FileProcessingItem[] = filesToScan.map((uri) => ({
         path: uri.fsPath,
         relativePath: vscode.workspace.asRelativePath(uri, false),
@@ -492,6 +484,9 @@ export class DashboardPanel {
         async (progress, token) => {
           const cancellation = this.deepScanCancellation!;
           token.onCancellationRequested(() => cancellation.cancel());
+          const abort = new AbortController();
+          cancellation.token.onCancellationRequested(() => abort.abort());
+          if (cancellation.token.isCancellationRequested) abort.abort();
 
           const configuredConcurrency = vscode.workspace
             .getConfiguration("codered")
@@ -503,22 +498,12 @@ export class DashboardPanel {
             filesToScan.length,
             Math.max(1, Math.min(8, requestedConcurrency)),
           );
-          const results: Array<ThreatFinding[] | undefined> = new Array(
-            filesToScan.length,
-          );
-          const failed: boolean[] = new Array(filesToScan.length).fill(false);
           let nextIndex = 0;
           let completed = 0;
 
           const scanNext = async (): Promise<void> => {
-            while (true) {
-              if (
-                token.isCancellationRequested ||
-                cancellation.token.isCancellationRequested
-              )
-                return;
+            while (!abort.signal.aborted && nextIndex < filesToScan.length) {
               const index = nextIndex++;
-              if (index >= filesToScan.length) return;
 
               const uri = filesToScan[index];
               processingFiles[index].status = "processing";
@@ -528,7 +513,7 @@ export class DashboardPanel {
                 total: filesToScan.length,
                 completed,
                 currentFile: processingFiles[index].name,
-                findings: newFindings.length,
+                findings: newFindings,
                 errors,
                 message: `Processing ${processingFiles[index].name}...`,
                 files: this.copyProcessingFiles(processingFiles),
@@ -539,60 +524,48 @@ export class DashboardPanel {
                 const rawFindings = await AIEngine.performDeepScan(
                   doc.getText(),
                   doc.fileName,
+                  abort.signal,
                 );
-                results[index] = rawFindings.map((f) => ({
-                  id: "ai-" + Math.random().toString(36).substring(7),
-                  rule: f.rule || "AI Insight",
-                  message: f.message || "AI detected a potential issue",
-                  severity: f.severity || "Medium",
+                const fileFindings = rawFindings.map((f): ThreatFinding => ({
+                  ...f,
+                  id: `ai-${crypto.randomUUID()}`,
                   category: ThreatCategory.Vulnerability,
                   file: doc.uri.fsPath,
-                  line: Math.min(
-                    typeof f.line === "number" ? f.line : 0,
-                    Math.max(0, doc.lineCount - 1),
-                  ),
-                  startCol: f.startCol || 0,
-                  endCol: f.endCol || 100,
-                  match: f.match || "",
+                  line: Math.min(f.line, Math.max(0, doc.lineCount - 1)),
+                  endCol: Math.max(f.startCol + 1, f.endCol),
                   isAI: true,
                 }));
-                const fileFindings = results[index] || [];
                 processingFiles[index].status = "completed";
                 processingFiles[index].findings = fileFindings.length;
-                processingFiles[index].bySeverity =
-                  this.countSeverities(fileFindings);
-                replacedAIFiles.add(this.fileKey(doc.uri.fsPath));
+                processingFiles[index].bySeverity = countBy(
+                  fileFindings,
+                  (f) => f.severity.toLowerCase(),
+                );
+                newFindings += fileFindings.length;
+                DashboardPanel.replaceAIFindings(uri.fsPath, fileFindings);
               } catch (e) {
+                if (abort.signal.aborted) return; // cancelled, not failed
                 errors++;
-                failed[index] = true;
                 console.error(`AI Scan error on ${uri.fsPath}:`, e);
-                results[index] = [];
                 processingFiles[index].status = "failed";
                 processingFiles[index].error =
                   e instanceof Error ? e.message : String(e);
               }
 
               completed++;
-              newFindings = results.flatMap((result) => result || []);
-              const combinedFindings = this.composeDeepScanFindings(
-                existingFindings,
-                replacedAIFiles,
-                newFindings,
-              );
               progress.report({
                 message: `Finished ${fileName} (${completed}/${filesToScan.length})`,
                 increment: (1 / filesToScan.length) * 100,
               });
-              this.updateFindings(combinedFindings, completed);
               this.postDeepScanProgress({
                 status: "running",
                 scope,
                 total: filesToScan.length,
                 completed,
                 currentFile: fileName,
-                findings: newFindings.length,
+                findings: newFindings,
                 errors,
-                message: !failed[index]
+                message: processingFiles[index].status === "completed"
                   ? `Finished ${fileName} (${completed}/${filesToScan.length})`
                   : `Failed ${fileName} (${completed}/${filesToScan.length})`,
                 files: this.copyProcessingFiles(processingFiles),
@@ -603,27 +576,17 @@ export class DashboardPanel {
           await Promise.all(
             Array.from({ length: concurrency }, () => scanNext()),
           );
-          newFindings = results.flatMap((result) => result || []);
-          const combinedFindings = this.composeDeepScanFindings(
-            existingFindings,
-            replacedAIFiles,
-            newFindings,
-          );
-          if (
-            token.isCancellationRequested ||
-            cancellation.token.isCancellationRequested
-          ) {
+          if (abort.signal.aborted) {
             processingFiles.forEach((file) => {
               if (file.status === "queued" || file.status === "processing")
                 file.status = "cancelled";
             });
-            this.updateFindings(combinedFindings, completed);
             this.postDeepScanProgress({
               status: "cancelled",
               scope,
               total: filesToScan.length,
               completed,
-              findings: newFindings.length,
+              findings: newFindings,
               errors,
               message: "Deep scan cancelled.",
               files: this.copyProcessingFiles(processingFiles),
@@ -631,17 +594,16 @@ export class DashboardPanel {
             return;
           }
 
-          this.updateFindings(combinedFindings, filesToScan.length);
           const completionMessage =
             errors > 0
-              ? `Deep scan finished with ${errors} failed file(s). Found ${newFindings.length} insight(s).`
-              : `Deep scan complete. Found ${newFindings.length} insight(s).`;
+              ? `Deep scan finished with ${errors} failed file(s). Found ${newFindings} insight(s).`
+              : `Deep scan complete. Found ${newFindings} insight(s).`;
           this.postDeepScanProgress({
             status: "completed",
             scope,
             total: filesToScan.length,
             completed: filesToScan.length,
-            findings: newFindings.length,
+            findings: newFindings,
             errors,
             message: completionMessage,
             files: this.copyProcessingFiles(processingFiles),
@@ -671,15 +633,7 @@ export class DashboardPanel {
   }
 
   private postDeepScanProgress(progress: DeepScanProgress): void {
-    this.panel.webview.postMessage({ command: "deepScanProgress", progress });
-  }
-
-  private countSeverities(findings: ThreatFinding[]): Record<string, number> {
-    return findings.reduce<Record<string, number>>((counts, finding) => {
-      const severity = (finding.severity || "Info").toLowerCase();
-      counts[severity] = (counts[severity] || 0) + 1;
-      return counts;
-    }, {});
+    this.post({ command: "deepScanProgress", progress });
   }
 
   private copyProcessingFiles(
@@ -692,91 +646,102 @@ export class DashboardPanel {
   }
 
   public static setDependencies(vulns: DependencyVulnerability[]): void {
-    DashboardPanel.persistedDependencies = vulns.slice();
-    if (DashboardPanel.currentPanel) {
-      DashboardPanel.currentPanel.updateDependencies(vulns);
+    DashboardPanel.dependencies = vulns;
+    DashboardPanel.currentPanel?.refreshData();
+  }
+
+  public static getFindings(): ThreatFinding[] {
+    return DashboardPanel.findings;
+  }
+
+  /** Replaces the static findings of the scanned files. AI findings and other files are kept. */
+  public static replaceStaticFindings(
+    scannedFiles: string[],
+    findings: ThreatFinding[],
+  ): void {
+    const scanned = new Set(scannedFiles.map(fileKey));
+    scanned.forEach((key) => DashboardPanel.scannedFiles.add(key));
+    DashboardPanel.setFindings([
+      ...DashboardPanel.findings.filter(
+        (f) => f.isAI || !scanned.has(fileKey(f.file)),
+      ),
+      ...findings,
+    ]);
+  }
+
+  private static replaceAIFindings(
+    file: string,
+    findings: ThreatFinding[],
+  ): void {
+    const key = fileKey(file);
+    DashboardPanel.scannedFiles.add(key);
+    DashboardPanel.setFindings([
+      ...DashboardPanel.findings.filter(
+        (f) => !f.isAI || fileKey(f.file) !== key,
+      ),
+      ...findings,
+    ]);
+  }
+
+  /** Keeps AI findings on their line when text above them changes; only a new deep scan recomputes them. */
+  public static shiftAIFindings(
+    file: string,
+    changes: readonly vscode.TextDocumentContentChangeEvent[],
+  ): void {
+    const key = fileKey(file);
+    const affected = DashboardPanel.findings.filter(
+      (f) => f.isAI && fileKey(f.file) === key,
+    );
+    for (const { range, text } of affected.length > 0 ? changes : []) {
+      const delta =
+        text.split("\n").length - 1 - (range.end.line - range.start.line);
+      for (const finding of affected) {
+        if (
+          finding.line > range.end.line ||
+          (finding.line === range.end.line && range.end.character === 0)
+        )
+          finding.line += delta;
+      }
     }
   }
 
-  public updateDependencies(vulns: DependencyVulnerability[]): void {
-    this.data.dependencies = vulns;
-    this.updateDataView();
+  public static removeFinding(findingId?: string): void {
+    const remaining = DashboardPanel.findings.filter((f) => f.id !== findingId);
+    if (remaining.length !== DashboardPanel.findings.length)
+      DashboardPanel.setFindings(remaining);
   }
 
-  public getFindings(): ThreatFinding[] {
-    return this.data.findings.slice();
+  private static setFindings(findings: ThreatFinding[]): void {
+    DashboardPanel.findings = findings;
+    DashboardPanel.scanTimestamp = new Date().toLocaleString();
+    DashboardPanel.findingsChanged.fire();
+    DashboardPanel.currentPanel?.refreshData();
   }
 
-  public removeFinding(findingId?: string, file?: string): void {
-    if (!findingId) return;
-    const fileKey = file ? this.fileKey(file) : undefined;
-    const remaining = this.data.findings.filter((finding) => {
-      if (finding.id !== findingId) return true;
-      return fileKey !== undefined && this.fileKey(finding.file) !== fileKey;
-    });
-    if (remaining.length !== this.data.findings.length) {
-      this.updateFindings(remaining, this.data.filesScanned);
-    }
+  private refreshData(): void {
+    const { findings, dependencies, scanTimestamp, scannedFiles } =
+      DashboardPanel;
+    const data: DashboardData = {
+      totalThreats: findings.length,
+      bySeverity: countBy(findings, (f) => f.severity.toLowerCase()),
+      byCategory: countBy(findings, (f) => f.category),
+      findings,
+      dependencies,
+      scanTimestamp,
+      filesScanned: scannedFiles.size,
+      threatIntel: this.threatIntel,
+    };
+    this.post({ command: "updateData", data });
   }
 
-  private composeDeepScanFindings(
-    existingFindings: ThreatFinding[],
-    replacedAIFiles: Set<string>,
-    newFindings: ThreatFinding[],
-  ): ThreatFinding[] {
-    const retainedFindings = existingFindings.filter((finding) => {
-      return !finding.isAI || !replacedAIFiles.has(this.fileKey(finding.file));
-    });
-    return [...retainedFindings, ...newFindings];
-  }
-
-  private fileKey(file?: string): string {
-    return (file || "").replace(/\\/g, "/").toLowerCase();
-  }
-
-  public updateFindings(findings: ThreatFinding[], filesScanned: number): void {
-    this.data.findings = findings;
-    this.data.filesScanned = filesScanned;
-    this.data.totalThreats = findings.length;
-    this.data.scanTimestamp = new Date().toLocaleString();
-
-    this.data.bySeverity = {};
-    this.data.byCategory = {};
-
-    DashboardPanel.persistedFindings = findings.slice();
-    DashboardPanel.persistedFilesScanned = filesScanned;
-
-    for (const finding of findings) {
-      const sevKey = finding.severity.toLowerCase();
-      const catKey = finding.category;
-      this.data.bySeverity[sevKey] = (this.data.bySeverity[sevKey] || 0) + 1;
-      this.data.byCategory[catKey] = (this.data.byCategory[catKey] || 0) + 1;
-    }
-
-    this.updateDataView();
-  }
-
-  private updateDataView() {
-    if (this.panel.webview) {
-      this.panel.webview.postMessage({
-        command: "updateData",
-        data: this.data,
-      });
-    }
-  }
-
-  private update() {
-    this.panel.webview.html = this.getWebviewContent();
-
-    setTimeout(() => {
-      this.panel.webview.postMessage({
-        command: "updateData",
-        data: this.data,
-      });
-    }, 200);
+  private post(message: unknown): void {
+    if (!this.disposed) this.panel.webview.postMessage(message);
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.deepScanCancellation?.cancel();
     DashboardPanel.currentPanel = undefined;
     this.panel.dispose();
     while (this.disposables.length) {
@@ -787,21 +752,11 @@ export class DashboardPanel {
     }
   }
 
-  private getNonce() {
-    let text = "";
-    const possible =
-      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-    for (let i = 0; i < 32; i++) {
-      text += possible.charAt(Math.floor(Math.random() * possible.length));
-    }
-    return text;
-  }
-
   private getWebviewContent(): string {
     const scriptUri = this.panel.webview.asWebviewUri(
       vscode.Uri.joinPath(this.extensionUri, "dist", "webview.js"),
     );
-    const nonce = this.getNonce();
+    const nonce = crypto.randomBytes(16).toString("hex");
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -817,4 +772,8 @@ export class DashboardPanel {
 </body>
 </html>`;
   }
+}
+
+function fileKey(file?: string): string {
+  return (file || "").replace(/\\/g, "/").toLowerCase();
 }
