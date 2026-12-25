@@ -1,9 +1,0 @@
-const awsAccessKey = "AKIAXZ7KQ9LM2P4TR8VW";
-const githubToken = "ghp_abcdefghijklmnopqrstuvwxyz1234567890";
-const dbUri = "mysql://admin:secretpass@db.internal:3306/prod";
-password = "Sup3rSecret!Pass123";
-const jwtToken = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
-const herokuKey = "12345678-1234-1234-1234-123456789012";
-const api_key = "3f8c2e1d9a4b7f6e5d0c3b2a1f9e8d7c";
-const privateKeyHeader = "-----BEGIN RSA PRIVATE KEY-----";
-const privateKeyBody = "MIIEpAIBAAKCAQEA7mzGgkNv3yNxBmc9";

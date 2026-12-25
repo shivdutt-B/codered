@@ -34,6 +34,8 @@ export interface ThreatFinding {
     column?: number;
     length?: number;
     match?: string;
+    /** The whole source line, for display. Not set for secrets. */
+    snippet?: string;
     file?: string;
     cweId?: string;
     cwe?: string;

@@ -1,357 +1,116 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import './styles.css';
-import CustomFileSelector from './components/CustomFileSelector';
-import CustomRuleForm from './components/CustomRuleForm';
-import { securityGrade } from '../utils/grade';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { DependencyVulnerability, FileProcessingItem, ThreatFinding, WorkspaceFile } from '../core/types';
 import type { ThreatIntelItem } from '../engines/dynamicIntelEngine';
-import type { DependencyVulnerability, FileProcessingItem, WorkspaceFile } from '../core/types';
-
-declare const acquireVsCodeApi: any;
-const vscodeApi = acquireVsCodeApi();
-
-interface ThreatFinding {
-  id: string;
-  rule: string;
-  message: string;
-  severity: string;
-  category?: string;
-  file?: string;
-  line: number;
-  startCol: number;
-  endCol: number;
-  match?: string;
-  cweId?: string;
-  isAI?: boolean;
-}
+import AiScanView from './components/AiScanView';
+import CustomRuleForm from './components/CustomRuleForm';
+import DependenciesView from './components/DependenciesView';
+import FindingInspector from './components/FindingInspector';
+import FindingsView from './components/FindingsView';
+import { plural, post } from './components/shared';
+import ThreatIntelView from './components/ThreatIntelView';
 
 interface DashboardData {
   findings: ThreatFinding[];
   dependencies: DependencyVulnerability[];
-  totalThreats: number;
   bySeverity: Record<string, number>;
-  byCategory: Record<string, number>;
   scanTimestamp: string;
   filesScanned: number;
   threatIntel: ThreatIntelItem[];
 }
 
-interface AIFixResponse {
-  explanation: string;
-  replacement: string;
-  originalLine: string;
-}
-
 interface DeepScanProgress {
   status: 'running' | 'completed' | 'failed' | 'cancelled';
-  scope: 'file' | 'openFiles' | 'workspace' | 'selected';
-  total: number;
-  completed: number;
-  currentFile?: string;
-  findings: number;
-  errors: number;
+  total?: number;
+  completed?: number;
+  errors?: number;
   message: string;
   files?: FileProcessingItem[];
-  error?: string;
 }
 
-const emptyData: DashboardData = {
-  findings: [], dependencies: [], totalThreats: 0, bySeverity: {}, byCategory: {}, scanTimestamp: '', filesScanned: 0, threatIntel: []
-};
+const TABS = { findings: 'Findings', aiScan: 'AI scan', dependencies: 'Dependencies', threatIntel: 'Threat intel', settings: 'Settings' };
+type Tab = keyof typeof TABS;
+
+const emptyData: DashboardData = { findings: [], dependencies: [], bySeverity: {}, scanTimestamp: '', filesScanned: 0, threatIntel: [] };
 
 export default function App() {
-  const [data, setData] = useState<DashboardData>(emptyData);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'fileProcessing' | 'aiInsights' | 'dependencies' | 'threatIntel' | 'customRules'>('dashboard');
-  const [filter, setFilter] = useState('all');
-  const [search, setSearch] = useState('');
-  const [selectedFinding, setSelectedFinding] = useState<ThreatFinding | null>(null);
-  const [showDeepScanMenu, setShowDeepScanMenu] = useState(false);
-  const [isScanning, setIsScanning] = useState(false);
-  const [scanProgress, setScanProgress] = useState<DeepScanProgress | null>(null);
-  const [aiLoadingForFix, setAiLoadingForFix] = useState(false);
-  const [aiFixResponse, setAiFixResponse] = useState<AIFixResponse | null>(null);
-  const [aiError, setAiError] = useState<string | null>(null);
-  const [aiFindingId, setAiFindingId] = useState<string | null>(null);
-  const [refinement, setRefinement] = useState('');
+  const [data, setData] = useState(emptyData);
+  const [tab, setTab] = useState<Tab>('findings');
+  const [selectedId, setSelectedId] = useState<string>();
   const [workspaceFiles, setWorkspaceFiles] = useState<WorkspaceFile[]>([]);
-  const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
-  const [processingFiles, setProcessingFiles] = useState<FileProcessingItem[]>([]);
+  const [run, setRun] = useState<FileProcessingItem[]>([]);
+  const [progress, setProgress] = useState<DeepScanProgress | null>(null);
 
   useEffect(() => {
-    const handleMessage = (event: MessageEvent) => {
-      const msg = event.data;
-      if (msg.command === 'updateData') {
-        setData(msg.data);
-      } else if (msg.command === 'workspaceFiles') {
-        setWorkspaceFiles(msg.files || []);
-        setSelectedFiles(current => current.filter(file => (msg.files || []).some((workspaceFile: WorkspaceFile) => workspaceFile.path === file)));
-      } else if (msg.command === 'aiLoading' && msg.findingId === aiFindingId) {
-        setAiLoadingForFix(true);
-        setAiFixResponse(null);
-        setAiError(null);
-      } else if (msg.command === 'aiResponse' && msg.findingId === aiFindingId) {
-        setAiLoadingForFix(false);
-        setAiError(null);
-        setAiFixResponse(msg.response);
-      } else if (msg.command === 'aiError' && msg.findingId === aiFindingId) {
-        setAiLoadingForFix(false);
-        setAiFixResponse(null);
-        setAiError(msg.error || 'The AI request failed.');
-      } else if (msg.command === 'deepScanProgress') {
-        const progress = msg.progress as DeepScanProgress;
-        setScanProgress(progress);
-        setIsScanning(progress.status === 'running');
-        if (progress.files) setProcessingFiles(progress.files);
+    const onMessage = ({ data: message }: MessageEvent) => {
+      if (message.command === 'updateData') setData(message.data);
+      else if (message.command === 'workspaceFiles') setWorkspaceFiles(message.files || []);
+      else if (message.command === 'deepScanProgress') {
+        setProgress(message.progress);
+        if (message.progress.files) setRun(message.progress.files);
       }
     };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [aiFindingId]);
+    window.addEventListener('message', onMessage);
+    post('ready');
+    return () => window.removeEventListener('message', onMessage);
+  }, []);
 
-  // Asks for the initial data once the listener above is attached.
-  useEffect(() => { vscodeApi.postMessage({ command: 'ready' }); }, []);
-
-  const health = securityGrade(data.bySeverity, data.filesScanned);
-
-  useEffect(() => {
-    setAiLoadingForFix(false);
-    setAiFixResponse(null);
-    setAiError(null);
-    setAiFindingId(null);
-    setRefinement('');
-  }, [selectedFinding?.id]);
-
-  const handleDeepScan = (scope: 'workspace' | 'openFiles' | 'file') => {
-    setShowDeepScanMenu(false);
-    setIsScanning(true);
-    setScanProgress({ status: 'running', scope, total: 0, completed: 0, findings: 0, errors: 0, message: 'Starting deep scan...' });
-    vscodeApi.postMessage({ command: 'runDeepScan', scope });
+  const isScanning = progress?.status === 'running';
+  const startAiScan = (scope: string, files?: string[]) => {
+    setRun([]);
+    setProgress({ status: 'running', message: 'Starting…' });
+    post('runDeepScan', { scope, files });
   };
 
-  const startSelectedScan = () => {
-    if (selectedFiles.length === 0) return;
-    setActiveTab('fileProcessing');
-    setShowDeepScanMenu(false);
-    setIsScanning(true);
-    setProcessingFiles(selectedProcessingFiles);
-    setScanProgress({ status: 'running', scope: 'selected', total: selectedFiles.length, completed: 0, findings: 0, errors: 0, message: `Preparing ${selectedFiles.length} selected file(s)...` });
-    vscodeApi.postMessage({ command: 'runDeepScan', scope: 'selected', files: selectedFiles });
-  };
-
-  const selectedProcessingFiles = useMemo<FileProcessingItem[]>(() => selectedFiles.map(path => {
-    const file = workspaceFiles.find(candidate => candidate.path === path);
-    return {
-      path,
-      relativePath: file?.relativePath || path,
-      name: file?.name || path.split(/[\\/]/).pop() || path,
-      status: 'queued' as const,
-      findings: 0,
-      bySeverity: {}
-    };
-  }), [selectedFiles, workspaceFiles]);
-
-  const openFile = (file: string, line: number) => {
-    vscodeApi.postMessage({ command: 'openFile', file, line });
-  };
-
-  const filteredFindings = useMemo(() => {
-    let list = data.findings;
-    if (activeTab === 'aiInsights') list = list.filter(f => f.isAI);
-    if (activeTab === 'dashboard') list = list.filter(f => !f.isAI);
-    if (filter !== 'all') list = list.filter(f => (f.severity || '').toLowerCase() === filter);
-    if (search) {
-      const query = search.toLowerCase();
-      list = list.filter(f => f.message.toLowerCase().includes(query) || f.rule.toLowerCase().includes(query));
-    }
-    return list;
-  }, [data.findings, filter, search, activeTab]);
-
-  const requestFix = () => {
-    if (!selectedFinding) return;
-    setAiLoadingForFix(true);
-    setAiFixResponse(null);
-    setAiError(null);
-    setAiFindingId(selectedFinding.id);
-    vscodeApi.postMessage({ command: 'askAI', finding: selectedFinding });
-  };
+  const relativePaths = useMemo(() => new Map(workspaceFiles.map(file => [file.path, file.relativePath])), [workspaceFiles]);
+  // Looked up by ID, so the details close by themselves once a finding is fixed.
+  const selected = data.findings.find(finding => finding.id === selectedId);
+  const closeInspector = useCallback(() => setSelectedId(undefined), []);
+  const counts: Partial<Record<Tab, number>> = { findings: data.findings.length, dependencies: data.dependencies.length };
 
   return (
-    <div className="dashboard">
-      <div className="header">
-        <h1>Codered</h1>
-        <div className="tabs">
-          <button className={`tab-btn ${activeTab === 'dashboard' ? 'active' : ''}`} onClick={() => setActiveTab('dashboard')}>Dashboard</button>
-          <button className={`tab-btn ai-tab ${activeTab === 'aiInsights' ? 'active' : ''}`} onClick={() => setActiveTab('aiInsights')}>AI Insights</button>
-          <button className={`tab-btn ${activeTab === 'fileProcessing' ? 'active' : ''}`} onClick={() => setActiveTab('fileProcessing')}>File Processing</button>
-          <button className={`tab-btn ${activeTab === 'dependencies' ? 'active' : ''}`} onClick={() => setActiveTab('dependencies')}>Dependencies{data.dependencies.length > 0 && <span className="tab-count">{data.dependencies.length}</span>}</button>
-          <button className={`tab-btn ${activeTab === 'threatIntel' ? 'active' : ''}`} onClick={() => setActiveTab('threatIntel')}>Threat Intel</button>
-          <button className={`tab-btn ${activeTab === 'customRules' ? 'active' : ''}`} onClick={() => setActiveTab('customRules')}>Settings</button>
-        </div>
-        <div className="controls">
-          <span className="muted-text">{data.filesScanned} files scanned</span>
-          <div className="scan-menu-wrap">
-            <button className="ai-btn" disabled={isScanning} onClick={() => setShowDeepScanMenu(!showDeepScanMenu)}>
-              {isScanning ? 'Scanning...' : 'Run AI Deep Scan'}
+    <div className="app">
+      <header className="top">
+        <svg className="logo" viewBox="0 0 24 24" role="img" aria-label="Codered"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z" fill="#e53935" /><path d="m12 6.5-3.5 6H11v4l3.5-6H12z" fill="#fff" /></svg>
+        <nav aria-label="Dashboard sections">
+          {(Object.keys(TABS) as Tab[]).map(key => (
+            <button key={key} className="tab" aria-current={tab === key ? 'page' : undefined} onClick={() => setTab(key)}>
+              {TABS[key]}{counts[key] ? <span className="count">{counts[key]}</span> : null}
             </button>
-             {showDeepScanMenu && !isScanning && <div className="dropdown-menu">
-               <button onClick={() => handleDeepScan('openFiles')}>Scan Open Editor Files</button>
-               <button onClick={() => handleDeepScan('file')}>Scan Active File Only</button>
-               <button onClick={() => { setActiveTab('fileProcessing'); setShowDeepScanMenu(false); }}>Select Files for AI Analysis</button>
-               <button onClick={() => handleDeepScan('workspace')}>Scan Entire Workspace</button>
-            </div>}
-          </div>
-          <button onClick={() => vscodeApi.postMessage({ command: 'refresh' })}>Refresh</button>
-        </div>
-      </div>
+          ))}
+        </nav>
+        <button onClick={() => post('refresh')}>Scan workspace</button>
+      </header>
 
-      {scanProgress && (
-        <div className={`progress-banner progress-${scanProgress.status}`}>
-          <div className="progress-copy">
-            <strong>{scanProgress.status === 'running' ? 'AI deep scan in progress' : scanProgress.status === 'completed' ? 'AI deep scan finished' : scanProgress.status === 'cancelled' ? 'AI deep scan cancelled' : 'AI deep scan failed'}</strong>
-            <span>{scanProgress.message}</span>
-          </div>
-          <div className="progress-bar-container"><div className="progress-fill" style={{ width: `${scanProgress.total ? Math.round(scanProgress.completed / scanProgress.total * 100) : 0}%` }} /></div>
-          <span className="progress-count">{scanProgress.completed}/{scanProgress.total || '-'} files{scanProgress.errors ? ` · ${scanProgress.errors} error${scanProgress.errors === 1 ? '' : 's'}` : ''}</span>
-          {isScanning && <button className="small-btn" onClick={() => vscodeApi.postMessage({ command: 'cancelDeepScan' })}>Cancel</button>}
+      {progress && (
+        <div className={`scan-status ${progress.status}`} role="status">
+          <progress aria-label="AI scan progress" max={progress.total || 1} value={progress.total ? progress.completed : isScanning ? undefined : 1} />
+          <span>AI scan: {progress.message}</span>
+          {progress.total ? <span className="muted">{progress.completed} of {plural(progress.total, 'file')}{progress.errors ? `, ${progress.errors} failed` : ''}</span> : null}
+          {isScanning
+            ? <button onClick={() => post('cancelDeepScan')}>Cancel scan</button>
+            : <button className="icon" aria-label="Dismiss" onClick={() => setProgress(null)}>×</button>}
         </div>
       )}
 
-      <div className="layout-grid">
-        {(activeTab === 'dashboard' || activeTab === 'aiInsights') && <>
-          <div className="cards">
-            <div className="card grade-card"><div className="card-title">Security Health</div><div className="card-value" style={{ color: health.color }}>{health.grade}</div><span className="subtle-text">{health.reason}</span></div>
-            <div className="card"><div className="card-title">Total Threats</div><div className="card-value">{data.totalThreats}</div></div>
-            <div className="card crit"><div className="card-title">Critical</div><div className="card-value">{data.bySeverity.critical || 0}</div></div>
-            <div className="card high"><div className="card-title">High</div><div className="card-value">{data.bySeverity.high || 0}</div></div>
-          </div>
-          <div className="filter-tags">
-            <div className="filter-group">
-              <input type="text" placeholder="Search threats..." value={search} onChange={e => setSearch(e.target.value)} />
-              {['all', 'critical', 'high', 'medium', 'low'].map(value => <button key={value} className={`filter-tag ${filter === value ? 'active' : ''}`} onClick={() => setFilter(value)}>{value[0].toUpperCase() + value.slice(1)}</button>)}
-            </div>
-            <button onClick={() => vscodeApi.postMessage({ command: 'exportReport' })}>Export HTML Report</button>
-          </div>
-          <div className="table-container"><table>
-            <thead><tr><th>Severity</th><th>Vulnerability</th><th>Location</th><th>Action</th></tr></thead>
-            <tbody>
-              {filteredFindings.map(f => <tr key={f.id} className="clickable" onClick={() => setSelectedFinding(f)}>
-                <td><span className={`badge ${(f.severity || 'info').toLowerCase()}`}>{f.severity}</span>{f.isAI && <span className="ai-sparkle">AI</span>}</td>
-                <td><strong>{f.rule}</strong><br /><span className="subtle-text">{f.cweId || 'Static Analysis'}</span></td>
-                <td><a href="#" className="file-link" onClick={e => { e.preventDefault(); e.stopPropagation(); openFile(f.file || '', f.line); }}>{f.file?.split(/[\\/]/).pop()}:{f.line + 1}</a></td>
-                <td><button onClick={e => { e.stopPropagation(); setSelectedFinding(f); }}>View and Fix</button></td>
-              </tr>)}
-              {filteredFindings.length === 0 && <tr><td colSpan={4} className="empty-cell">No findings to display.</td></tr>}
-            </tbody>
-          </table></div>
-        </>}
-
-        {activeTab === 'fileProcessing' && <div className="processing-screen">
-          <div className="processing-heading">
-            <div>
-              <span className="eyebrow">AI DEEP SCAN</span>
-              <h2>File processing</h2>
-              <p className="muted-text">Choose workspace code files to analyze, then follow each file as it moves through the AI scan.</p>
-            </div>
-            <button className="ai-btn" onClick={startSelectedScan} disabled={isScanning || selectedFiles.length === 0}>
-              {isScanning ? 'Analysis in progress...' : `Analyze ${selectedFiles.length || ''} selected file${selectedFiles.length === 1 ? '' : 's'}`}
-            </button>
-          </div>
-
-          <div className="card selector-card">
-            <div className="section-heading"><div><h3>Select files for AI analysis</h3><p className="muted-text">The list is generated from supported files in the current workspace.</p></div><button onClick={() => vscodeApi.postMessage({ command: 'requestWorkspaceFiles' })}>Refresh file list</button></div>
-            <CustomFileSelector files={workspaceFiles} selectedFiles={selectedFiles} onChange={setSelectedFiles} disabled={isScanning} />
-          </div>
-
-          <div className="processing-summary">
-            <div className="card"><div className="card-title">Files in run</div><div className="card-value">{processingFiles.length || selectedProcessingFiles.length}</div></div>
-            <div className="card"><div className="card-title">Completed</div><div className="card-value">{processingFiles.filter(file => file.status === 'completed').length}</div></div>
-            <div className="card"><div className="card-title">Findings</div><div className="card-value">{processingFiles.reduce((total, file) => total + file.findings, 0)}</div></div>
-            <div className="card high"><div className="card-title">Errors</div><div className="card-value">{processingFiles.filter(file => file.status === 'failed').length}</div></div>
-          </div>
-
-          <div className="table-container file-processing-table"><table>
-            <thead><tr><th>File</th><th>Status</th><th>Total</th><th>Critical</th><th>High</th><th>Medium</th><th>Low</th><th>Info</th></tr></thead>
-            <tbody>
-              {(processingFiles.length ? processingFiles : selectedProcessingFiles).map(file => <tr key={file.path}>
-                <td><strong>{file.name}</strong><br /><span className="subtle-text file-path">{file.relativePath}</span></td>
-                <td><span className={`processing-status status-${file.status}`}>{file.status === 'processing' && <span className="status-spinner" />}{file.status}</span>{file.error && <small className="processing-error">{file.error}</small>}</td>
-                <td><strong>{file.findings}</strong></td>
-                {['critical', 'high', 'medium', 'low', 'info'].map(severity => <td key={severity}><span className={`severity-count ${severity}`}>{file.bySeverity[severity] || 0}</span></td>)}
-              </tr>)}
-              {(processingFiles.length === 0 && selectedProcessingFiles.length === 0) && <tr><td colSpan={8} className="empty-cell">Select one or more files above to prepare an AI analysis run.</td></tr>}
-            </tbody>
-          </table></div>
-        </div>}
-
-        {activeTab === 'dependencies' && <div className="card">
-          <div className="section-heading"><div><h3>Vulnerable Dependencies</h3><p className="muted-text">Results from the last dependency scan (OSV.dev).</p></div><button onClick={() => vscodeApi.postMessage({ command: 'scanDependencies' })}>Scan dependencies</button></div>
-          <div className="table-container"><table>
-            <thead><tr><th>Package</th><th>Version</th><th>Severity</th><th>CVE</th><th>Fixed In</th><th>Description</th></tr></thead>
-            <tbody>
-              {data.dependencies.map(d => <tr key={`${d.fileUri}-${d.packageName || d.dependencyName}-${d.currentVersion}-${d.id}`}>
-                <td><strong>{d.packageName || d.dependencyName}</strong></td>
-                <td>{d.currentVersion}</td>
-                <td><span className={`badge ${(d.severity || 'info').toLowerCase()}`}>{d.severity}</span></td>
-                <td>{d.cveId || d.cve || d.id}</td>
-                <td>{d.fixedVersion || '—'}</td>
-                <td className="subtle-text">{d.description}</td>
-              </tr>)}
-              {data.dependencies.length === 0 && <tr><td colSpan={6} className="empty-cell">No vulnerable dependencies to show. Select "Scan dependencies" to check again.</td></tr>}
-            </tbody>
-          </table></div>
-        </div>}
-
-        {activeTab === 'threatIntel' && <div className="card">
-          <div className="section-heading"><div><h3>Recently Exploited Vulnerabilities</h3><p className="muted-text">The latest entries in CISA's Known Exploited Vulnerabilities catalog. These are not findings in your code.</p></div></div>
-          <div className="table-container"><table>
-            <thead><tr><th>CVE</th><th>Product</th><th>Added</th><th>Ransomware</th><th>Description</th></tr></thead>
-            <tbody>
-              {data.threatIntel.map(item => <tr key={item.cveID}>
-                <td><a className="file-link" href={`https://nvd.nist.gov/vuln/detail/${encodeURIComponent(item.cveID)}`}>{item.cveID}</a></td>
-                <td><strong>{item.vendorProject}</strong><br /><span className="subtle-text">{item.product}</span></td>
-                <td>{item.dateAdded}</td>
-                <td>{item.knownRansomwareCampaignUse || 'Unknown'}</td>
-                <td className="subtle-text">{item.shortDescription}</td>
-              </tr>)}
-              {data.threatIntel.length === 0 && <tr><td colSpan={5} className="empty-cell">Threat intel is unavailable. Check your connection and reopen the dashboard.</td></tr>}
-            </tbody>
-          </table></div>
-        </div>}
-
-        {activeTab === 'customRules' && <>
-          <div className="card settings-card">
-            <div className="section-heading"><div><h3>AI provider key</h3><p className="muted-text">Needed for DeepSeek. The key is kept in VS Code secret storage, not in settings.</p></div><button onClick={() => vscodeApi.postMessage({ command: 'setApiKey' })}>Set API key</button></div>
-          </div>
-          <div className="card settings-card">
-            <div className="section-heading"><div><h3>Custom Workspace Rules</h3><p className="muted-text">Rules are saved to .codered.json in the first workspace folder. Open that file to edit or remove them.</p></div><button onClick={() => vscodeApi.postMessage({ command: 'openCustomRules' })}>Open .codered.json</button></div>
-            <CustomRuleForm postMessage={message => vscodeApi.postMessage(message)} />
-          </div>
-        </>}
-      </div>
-
-      {selectedFinding && <>
-        <div className="fix-panel-overlay" onClick={() => setSelectedFinding(null)} />
-        <div className="fix-panel">
-          <div className="fix-panel-header"><h2>{selectedFinding.isAI ? 'AI Remediation' : 'Vulnerability Detail'}</h2><button className="close-btn" onClick={() => setSelectedFinding(null)}>×</button></div>
-          <div className="fix-panel-content">
-            <div className="fix-section"><h4>Description</h4><p>{selectedFinding.message}</p><a href="#" className="file-link" onClick={e => { e.preventDefault(); openFile(selectedFinding.file || '', selectedFinding.line); }}>Open File: {selectedFinding.file?.split(/[\\/]/).pop()}:{selectedFinding.line + 1}</a></div>
-
-            {!aiFixResponse && !aiLoadingForFix && !aiError && <div className="fix-section ai-callout"><h3>Generate a contextual AI fix</h3><p>The complete file is sent to your configured AI provider. Detected secrets are masked first unless the model runs locally. The result is a minimal replacement plus a separate explanation for review.</p><button className="ai-btn btn-massive" onClick={requestFix}>Generate Fix with AI</button></div>}
-            {aiLoadingForFix && <div className="fix-section ai-loading"><div className="loading-dot">AI</div><strong>Generating a secure patch...</strong><span>Reading the complete file and checking the affected line.</span></div>}
-            {aiError && <div className="fix-error"><strong>Could not generate a fix</strong><p>{aiError}</p><button onClick={requestFix}>Try again</button></div>}
-
-          {aiFixResponse && <div className="fix-section">
-              <h4>Proposed Fix</h4>
-              <div className="ai-explanation"><strong>Why this change</strong><p>{aiFixResponse.explanation}</p></div>
-              <div className="diff-view">
-                <div className="diff-title">Original code</div><div className="diff-pane diff-removed">{aiFixResponse.originalLine || selectedFinding.match || 'Exact source line unavailable'}</div>
-                <div className="diff-title patch-title">Secure replacement</div><div className="diff-pane diff-added">{aiFixResponse.replacement}</div>
-              </div>
-              <div className="chat-refine-box"><p>Refine this fix (optional)</p><div className="chat-input-group"><input type="text" placeholder="e.g. Use AcmeLogger instead" value={refinement} onChange={e => setRefinement(e.target.value)} /><button disabled={!refinement.trim()} onClick={() => { setAiLoadingForFix(true); setAiFixResponse(null); setAiFindingId(selectedFinding.id); vscodeApi.postMessage({ command: 'refineAI', finding: selectedFinding, instruction: refinement.trim() }); }}>Refine</button></div></div>
-            </div>}
-          </div>
-          {aiFixResponse && <div className="fix-panel-footer"><button className="ai-btn btn-massive" onClick={() => { vscodeApi.postMessage({ command: 'applyFix', file: selectedFinding.file, line: selectedFinding.line, replacement: aiFixResponse.replacement, originalLine: aiFixResponse.originalLine, findingId: selectedFinding.id }); setSelectedFinding(null); }}>Apply Secure Patch</button></div>}
+      <main className={tab === 'findings' && selected ? 'with-inspector' : undefined}>
+        {/* Kept mounted so filters and selections survive switching tabs. */}
+        <div hidden={tab !== 'findings'} className="pane">
+          <FindingsView {...data} relativePaths={relativePaths} selectedId={selected?.id} onSelect={setSelectedId} />
         </div>
-      </>}
+        {tab === 'findings' && selected && <FindingInspector key={selected.id} finding={selected} onClose={closeInspector} />}
+        <div hidden={tab !== 'aiScan'} className="pane"><AiScanView files={workspaceFiles} run={run} isScanning={isScanning} onStart={startAiScan} /></div>
+        {tab === 'dependencies' && <div className="pane"><DependenciesView dependencies={data.dependencies} /></div>}
+        {tab === 'threatIntel' && <div className="pane"><ThreatIntelView items={data.threatIntel} /></div>}
+        <div hidden={tab !== 'settings'} className="pane">
+          <div className="page">
+            <div className="page-head"><h2>AI provider key</h2><button onClick={() => post('setApiKey')}>Set API key</button></div>
+            <p className="muted lead">Needed for DeepSeek. The key is kept in VS Code secret storage, not in settings.</p>
+            <div className="page-head"><h2>Custom rules</h2><button onClick={() => post('openCustomRules')}>Open .codered.json</button></div>
+            <p className="muted lead">Rules are saved to .codered.json in the first workspace folder. Open the file to edit or remove them.</p>
+            <CustomRuleForm />
+          </div>
+        </div>
+      </main>
     </div>
   );
 }
