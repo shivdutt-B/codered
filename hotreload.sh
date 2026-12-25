@@ -23,8 +23,9 @@ trap 'echo; echo "Stopping watch..."; kill $WATCH_PID 2>/dev/null || true' EXIT 
 
 sleep 3
 
-echo "2. Opening Extension Development Host with sample-project..."
-"$CODE" --extensionDevelopmentPath="$(pwd)" "$(pwd)/sample-project"
+echo "2. Opening Extension Development Host..."
+# Optional: ./hotreload.sh /path/to/project opens that project in the new window.
+"$CODE" --extensionDevelopmentPath="$(pwd)" "$@"
 
 echo
 echo "Ready. Save any file in src/ -> webpack rebuilds -> dev host reloads automatically."
